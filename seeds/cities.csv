@@ -1,0 +1,18 @@
+city,iso3,is_capital,latitude,longitude
+Buenos Aires,ARG,true,-34.60,-58.38
+Canberra,AUS,true,-35.28,149.13
+Sydney,AUS,false,-33.87,151.21
+Brasilia,BRA,true,-15.79,-47.88
+Sao Paulo,BRA,false,-23.55,-46.63
+Ottawa,CAN,true,45.42,-75.70
+Beijing,CHN,true,39.90,116.41
+Cairo,EGY,true,30.04,31.24
+Berlin,DEU,true,52.52,13.40
+New Delhi,IND,true,28.61,77.21
+Tokyo,JPN,true,35.68,139.69
+Nairobi,KEN,true,-1.29,36.82
+Mexico City,MEX,true,19.43,-99.13
+Abuja,NGA,true,9.08,7.40
+Lagos,NGA,false,,
+Wellington,NZL,true,-41.29,174.78
+Washington,USA,true,38.91,-77.04

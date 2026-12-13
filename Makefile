@@ -1,0 +1,63 @@
+.PHONY: help install home dev check-defs materialize query test lint format clean-data
+
+# Optional local settings (see .env.example); every variable set in .env is
+# exported to the commands below. Nothing in it is needed to run the starter.
+-include .env
+export
+
+DATA_ROOT ?= $(CURDIR)/data
+DAGSTER_HOME ?= $(DATA_ROOT)/dagster_home
+export DATA_ROOT DAGSTER_HOME
+
+PARTITIONS = africa asia europe north_america oceania south_america
+SQL ?= SELECT * FROM 'data/warehouse/capital_cities.parquet'
+
+help:
+	@echo "make install      uv sync, a local Dagster instance, .env from .env.example"
+	@echo "make dev          Dagster UI on http://127.0.0.1:3000"
+	@echo "make check-defs   load the definitions (dg check defs)"
+	@echo "make materialize  run the daily job, then every partition of cities_by_continent"
+	@echo "make query        query the Parquet output with DuckDB (SQL=\"...\")"
+	@echo "make test         pytest"
+	@echo "make lint         ruff check + ruff format --check"
+	@echo "make format       ruff format + ruff check --fix"
+	@echo "make clean-data   delete $(DATA_ROOT) (outputs and Dagster run history)"
+
+install:
+	uv sync
+	@$(MAKE) --no-print-directory home
+	@if [ ! -f .env ]; then cp .env.example .env && echo "Created .env from .env.example"; fi
+
+# A persistent local Dagster instance: runs, schedules and sensor state live here.
+home:
+	@mkdir -p $(DAGSTER_HOME)
+	@if [ ! -f $(DAGSTER_HOME)/dagster.yaml ]; then \
+		printf 'telemetry:\n  enabled: false\npython_logs:\n  python_log_level: INFO\n' > $(DAGSTER_HOME)/dagster.yaml; \
+	fi
+
+dev: home
+	uv run dg dev
+
+check-defs: home
+	uv run dg check defs
+
+materialize: home
+	uv run dg launch --job daily_refresh
+	@for p in $(PARTITIONS); do uv run dg launch --assets cities_by_continent --partition $$p || exit 1; done
+
+query:
+	uv run python -c "import duckdb, sys; duckdb.sql(sys.argv[1]).show()" "$(SQL)"
+
+test:
+	uv run pytest
+
+lint:
+	uv run ruff check .
+	uv run ruff format --check .
+
+format:
+	uv run ruff format .
+	uv run ruff check --fix .
+
+clean-data:
+	rm -rf $(DATA_ROOT)
