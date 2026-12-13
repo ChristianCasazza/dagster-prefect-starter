@@ -18,13 +18,18 @@ make install        # uv sync, a local Dagster instance under data/, .env from t
 make check-defs     # load the definitions
 make materialize    # run the daily job, then every partition of cities_by_continent
 make query          # SELECT * FROM the capital_cities output, with DuckDB
-make dev            # the Dagster UI on http://127.0.0.1:3000
+make dev            # the Dagster UI on http://localhost:3000
 make test           # pytest
 ```
 
 Without `make`: `uv sync`, then `uv run dg check defs`, `uv run dg launch --job daily_refresh`,
 `uv run dg dev` and `uv run pytest`. Set `DAGSTER_HOME` to a directory if you
 want runs to persist between commands (the Makefile uses `data/dagster_home`).
+
+**On WSL**, a Windows browser may not reach the default address. Run
+`make dev DEV_HOST=0.0.0.0` (or set `DEV_HOST=0.0.0.0` in `.env`) and open
+`http://localhost:3000`, or the address `hostname -I` prints with `:3000`.
+`DEV_PORT` changes the port.
 
 ## What's inside
 

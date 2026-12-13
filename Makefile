@@ -9,12 +9,17 @@ DATA_ROOT ?= $(CURDIR)/data
 DAGSTER_HOME ?= $(DATA_ROOT)/dagster_home
 export DATA_ROOT DAGSTER_HOME
 
+# Where the UI listens. On WSL, a Windows browser may not reach 127.0.0.1:
+# set DEV_HOST=0.0.0.0 in .env (or run make dev DEV_HOST=0.0.0.0).
+DEV_HOST ?= 127.0.0.1
+DEV_PORT ?= 3000
+
 PARTITIONS = africa asia europe north_america oceania south_america
 SQL ?= SELECT * FROM 'data/warehouse/capital_cities.parquet'
 
 help:
 	@echo "make install      uv sync, a local Dagster instance, .env from .env.example"
-	@echo "make dev          Dagster UI on http://127.0.0.1:3000"
+	@echo "make dev          Dagster UI on http://localhost:$(DEV_PORT) (DEV_HOST=0.0.0.0 on WSL)"
 	@echo "make check-defs   load the definitions (dg check defs)"
 	@echo "make materialize  run the daily job, then every partition of cities_by_continent"
 	@echo "make query        query the Parquet output with DuckDB (SQL=\"...\")"
@@ -36,7 +41,7 @@ home:
 	fi
 
 dev: home
-	uv run dg dev
+	uv run dg dev --host $(DEV_HOST) --port $(DEV_PORT)
 
 check-defs: home
 	uv run dg check defs
