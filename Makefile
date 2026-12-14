@@ -1,4 +1,4 @@
-.PHONY: help install home dev check-defs materialize backfill query test lint format clean-data \
+.PHONY: help install home dev check-defs data materialize backfill query test lint format clean-data \
 	deploy-env deploy-build deploy-up deploy-down deploy-clean deploy-ps deploy-logs deploy-psql \
 	deploy-run-daily deploy-run-day deploy-check lab \
 	prefect-server prefect-serve prefect-deploy prefect-worker prefect-run prefect-approve \
@@ -16,9 +16,11 @@ DATA_ROOT ?= $(CURDIR)/data
 DAGSTER_HOME ?= $(abspath $(DATA_ROOT))/dagster_home
 export DATA_ROOT DAGSTER_HOME
 
-# Where the UI listens. On WSL, a Windows browser may not reach 127.0.0.1:
-# set DEV_HOST=0.0.0.0 in .env (or run make dev DEV_HOST=0.0.0.0).
-DEV_HOST ?= 127.0.0.1
+# Where the UI listens. Under WSL a Windows browser only reaches the UI when
+# it listens on every interface, so that is the default there; everywhere
+# else it stays on this machine only. Override with DEV_HOST=... in .env or
+# on the command line.
+DEV_HOST ?= $(shell grep -qi microsoft /proc/version 2>/dev/null && echo 0.0.0.0 || echo 127.0.0.1)
 DEV_PORT ?= 3000
 
 # Prefect (optional, downstream of Dagster): keep everything it writes on this
@@ -35,8 +37,9 @@ SQL ?= SELECT * FROM '$(DATA_ROOT)/warehouse/capital_cities.parquet'
 
 help:
 	@echo "make install      uv sync, a local Dagster instance, .env from .env.example"
-	@echo "make dev          Dagster UI on http://localhost:$(DEV_PORT) (DEV_HOST=0.0.0.0 on WSL)"
+	@echo "make dev          Dagster UI on http://localhost:$(DEV_PORT)"
 	@echo "make check-defs   load the definitions (dg check defs)"
+	@echo "make data         build every table: make materialize, then make backfill"
 	@echo "make materialize  run the daily job, then every partition of cities_by_continent"
 	@echo "make backfill     run temperatures_daily for every day (DAYS=\"2026-12-03 ...\")"
 	@echo "make query        query the Parquet output with DuckDB (SQL=\"...\")"
@@ -82,10 +85,15 @@ home:
 	fi
 
 dev: home
+	@echo "Dagster UI: http://localhost:$(DEV_PORT) (listening on $(DEV_HOST))"
 	uv run dg dev --host $(DEV_HOST) --port $(DEV_PORT)
 
 check-defs: home
 	uv run dg check defs
+
+# Everything the project produces, in one command: the countries and cities
+# tables, then every day of temperatures.
+data: materialize backfill
 
 materialize: home
 	uv run dg launch --job daily_refresh

@@ -17,6 +17,7 @@ and `make`. No credentials, no network beyond installing packages.
 ```bash
 make install        # uv sync, a local Dagster instance under data/, .env from the example
 make check-defs     # load the definitions
+make data           # build every table: make materialize, then make backfill
 make materialize    # run the daily job, then every partition of cities_by_continent
 make backfill       # run the daily-partitioned temperatures job, one run per day
 make query          # SELECT * FROM the capital_cities output, with DuckDB
@@ -47,10 +48,10 @@ and the Makefile share one instance. Without it, each command gets a temporary
 instance that is deleted when it exits; the write guard (below) then has no
 history to compare with and logs a warning saying so.
 
-**On WSL**, a Windows browser may not reach the default address. Run
-`make dev DEV_HOST=0.0.0.0` (or set `DEV_HOST=0.0.0.0` in `.env`) and open
-`http://localhost:3000`, or the address `hostname -I` prints with `:3000`.
-`DEV_PORT` changes the port.
+`make dev` listens on `127.0.0.1`, except **under WSL**, where it listens on
+every interface (`0.0.0.0`) so a Windows browser can open
+`http://localhost:3000`. Set `DEV_HOST` to choose yourself and `DEV_PORT` to
+change the port.
 
 ## What's inside
 
