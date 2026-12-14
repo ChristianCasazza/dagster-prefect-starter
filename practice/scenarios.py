@@ -7,7 +7,8 @@ not what they expect. ``tests/test_practice_lab.py`` applies every scenario
 to a copy of the current tree, so a change to the project that breaks a
 scenario fails the tests instead of rotting silently.
 
-Log lines quoted below are real output of dagster 1.13.31 on this project
+Log lines quoted below are real output of dagster 1.13.31 and, in the
+scenarios marked ``prefect=True``, prefect 3.9.8 on this project
 (timestamps, run ids and local paths trimmed).
 """
 
@@ -28,6 +29,9 @@ class Scenario:
     hints: list[str]  # from vague to specific
     solution: str  # root cause, evidence, fix, lesson
     dagster_home: bool = True  # write DAGSTER_HOME into the copy's .env
+    # Needs the optional Prefect group (the copy's make targets install it).
+    # Such scenarios may have no edit: the break is in how things are run.
+    prefect: bool = False
 
 
 def shrink_countries_seed(tree: Path) -> None:
@@ -37,6 +41,15 @@ def shrink_countries_seed(tree: Path) -> None:
     if lines[0] != "iso3,country_name,continent,capital" or len(lines) != 15:
         raise EditDoesNotApply("seeds/countries.csv: expected a header and 14 rows")
     path.write_text("\n".join(lines[:3]) + "\n")
+
+
+# The Prefect scenarios run three long-lived commands, one per terminal, in the
+# copy (whose .env sets DEV_PORT=47252 and LOCAL_PREFECT_PORT=47251).
+PREFECT_UP = [
+    "make prefect-server                        # terminal 1: Prefect API and UI",
+    "make prefect-serve                         # terminal 2: the served briefing flow",
+    "make dev-handoff                           # terminal 3: Dagster, sensor configured",
+]
 
 
 SCENARIOS = [
@@ -573,5 +586,404 @@ SCENARIOS = [
             Lesson: a job holds one partitions definition. Mixing partitioned and
             unpartitioned assets loads fine and fails at run time.
         """,
+    ),
+    # --- Prefect downstream of Dagster (the optional prefect group) --------
+    Scenario(
+        title="Dagster finished, but no briefing was ever made",
+        symptom="""
+            Our Dagster run for 2026-12-03 is green and the Parquet file is there,
+            but Prefect never ran the briefing: no flow run at all, nothing in the
+            outbox. The Prefect server and the served flow are up, and they worked
+            in the demo last week.
+        """,
+        reproduce=[
+            *PREFECT_UP,
+            "make backfill DAYS=2026-12-03",
+            "make prefect-runs",
+            "make deploy-check CHECK_URL=http://127.0.0.1:47252",
+        ],
+        edits=[],
+        hints=[
+            "Which side is silent: did Dagster send anything, did Prefect receive anything?",
+            "Who sends the event? Look at that thing's status, not at the run.",
+            "make deploy-check lists the sensors with their status and tick counts.",
+        ],
+        solution="""
+            Root cause: the handoff sensor temperatures_to_prefect is STOPPED. It
+            ships stopped, like every sensor here, and nobody switched it on in this
+            deployment, so no event is ever sent. Prefect did nothing wrong.
+
+            Evidence: `make prefect-runs` says "No flow runs found.", and
+            `make prefect-check` shows `handoff events in the last 24h: 0`.
+            `make deploy-check`:
+              sensor   temperatures_to_prefect          STOPPED ticks 0, failed 0
+
+            Fix: `make handoff-on` (or the toggle under Automation in the UI). Then
+            the next day materialized is handed off within about 30 seconds. The day
+            already built is NOT handed off: on its first tick the sensor starts
+            after what existed when it was switched on (it does not replay
+            history). Run that day by hand, `make prefect-run DAY=2026-12-03`, or
+            materialize it again (`make backfill DAYS=2026-12-03`), which the
+            sensor hands off as a new materialization.
+
+            Lesson: "no run" has two halves. Count the events Prefect received
+            (prefect-check) before debugging Prefect; zero events means the sender.
+        """,
+        prefect=True,
+    ),
+    Scenario(
+        title="Prefect receives the event, but no flow run starts",
+        symptom="""
+            After a small refactor of serve.py, the briefing stopped running. The
+            Dagster sensor says "Handed off to Prefect: 2026-12-03" and the Prefect
+            event feed shows our dagster.temperatures.day_ready events, so the
+            handoff works. But no flow run is created, and there is no error
+            anywhere.
+        """,
+        reproduce=[
+            *PREFECT_UP,
+            "make handoff-on",
+            "make backfill DAYS=2026-12-03",
+            "make prefect-check",
+        ],
+        edits=[
+            (
+                "src/starter_prefect/serve.py",
+                'match={"prefect.resource.id": HANDOFF_RESOURCE},',
+                'match={"prefect.resource.id": "dagster.asset.temperature"},',
+            )
+        ],
+        hints=[
+            "An event and a trigger meet on two things: the event name and the resource.",
+            "Open the event in the Prefect UI (Events) and compare it with the "
+            "deployment's trigger (Automations).",
+            "Read the `match=` of the trigger in src/starter_prefect/serve.py.",
+        ],
+        solution="""
+            Root cause: the trigger's `match` names the resource
+            "dagster.asset.temperature"; the event's resource is
+            "dagster.asset.temperatures" (starter.shared.HANDOFF_RESOURCE). A
+            trigger that matches nothing is not an error: it simply never fires.
+
+            Evidence: `make prefect-check`:
+              handoff events in the last 24h: 1
+              flow runs in the last 24h: none
+              PROBLEM 1 handoff event(s) but 0 run(s) of
+              daily-temperature-briefing/served: does its trigger match the event?
+            The event's resource in the UI is dagster.asset.temperatures; the
+            automation's trigger says
+              "match": {"prefect.resource.id": "dagster.asset.temperature"}
+
+            Fix: `match={"prefect.resource.id": HANDOFF_RESOURCE}` (one constant
+            for both sides), restart `make prefect-serve` (serve re-creates the
+            trigger), then `make prefect-run DAY=2026-12-03` for the missed day:
+            the event that already came is not replayed.
+
+            Lesson: a deployment trigger is an automation; when events arrive but
+            no runs follow, compare the trigger's expect/match with one real event.
+            Pausing the deployment would NOT have caused this: in Prefect 3.9.8 a
+            paused deployment stops its schedules, and its triggers still run it.
+        """,
+        prefect=True,
+    ),
+    Scenario(
+        title="Every briefing run sits in Late",
+        symptom="""
+            We moved the briefing from the served flow to the work pool
+            (`make prefect-deploy`, then `make prefect-worker`, which a colleague
+            tidied up in the Makefile). Every run the handoff creates goes
+            Scheduled, then Late, and stays there. The worker is up and says
+            "started".
+        """,
+        reproduce=[
+            "make prefect-server                        # terminal 1",
+            "make dev-handoff                           # terminal 2",
+            "make prefect-deploy",
+            "make prefect-worker                        # terminal 3",
+            "make handoff-on",
+            "make backfill DAYS=2026-12-03",
+            "make prefect-check DEPLOYMENT=worker",
+        ],
+        edits=[("Makefile", "worker start --pool briefings\n", "worker start --pool briefing\n")],
+        hints=[
+            "Late means: the start time passed and nothing took the run.",
+            "A worker takes runs from one work pool. Which pool is the run in, "
+            "and which one is the worker on?",
+            "Read the worker's first lines, and `prefect work-pool ls`.",
+        ],
+        solution="""
+            Root cause: the worker polls the pool "briefing"; the deployment (from
+            prefect.yaml) is in "briefings". A worker started on a pool that does
+            not exist creates it, so nothing fails; it just never sees these runs.
+            (The other way round fails loudly: `prefect deploy` refuses a
+            deployment whose work pool does not exist.)
+
+            Evidence, the worker's first lines:
+              Work pool 'briefing' does not exist and no worker type was provided.
+              Starting a process worker...
+            `make prefect-check DEPLOYMENT=worker`:
+              PROBLEM deployment daily-temperature-briefing/worker is NOT_READY: no
+              served process or worker has polled it since ever
+              PROBLEM no ONLINE worker in pool briefings
+              PROBLEM run Late for 22s: ... [2026-12-03]: nothing is picking it up
+            and `prefect work-pool ls` lists both briefing and briefings.
+
+            Fix: `--pool briefings` in the Makefile, restart the worker. It picks
+            up the Late run (a Late run can still go to Pending) and it completes.
+            Delete the stray pool in the UI.
+
+            Lesson: Late is never the flow's fault: nothing took the run. Check
+            the deployment's pool, the workers on it, or the served process.
+        """,
+        prefect=True,
+    ),
+    Scenario(
+        title="The flow ran, but the Prefect UI shows nothing",
+        symptom="""
+            I added a quick way to run the briefing by hand, straight from my
+            shell: `uv run --group prefect python src/starter_prefect/briefing.py`.
+            It prints the flow's logs, ends with "Finished in state Completed()",
+            and the briefing file is written, but the run is not in the Prefect UI
+            on port 47251. Where did it go?
+            (In the copy, `--env-file shell.env` stands in for your shell: it keeps
+            Prefect's files out of your home directory and turns telemetry off.)
+        """,
+        reproduce=[
+            "make prefect-server                        # terminal 1",
+            "make backfill DAYS=2026-12-03",
+            "uv run --env-file shell.env --group prefect python src/starter_prefect/briefing.py",
+            "make prefect-runs",
+        ],
+        edits=[
+            (
+                "src/starter_prefect/briefing.py",
+                "    return deliver(briefing, fail_first_delivery)\n",
+                "    return deliver(briefing, fail_first_delivery)\n\n\n"
+                'if __name__ == "__main__":\n'
+                '    temperature_briefing("2026-12-03", require_approval=False)\n',
+            )
+        ],
+        hints=[
+            "Read the first and last lines the run prints, around the flow's own logs.",
+            "Which API did this process talk to? What tells a Prefect client where its server is?",
+            "Compare the command with the Makefile's PREFECT variable.",
+        ],
+        solution="""
+            Root cause: PREFECT_API_URL is not set for this command. A Prefect 3
+            client without it starts a temporary server of its own (the default
+            profile turns server.ephemeral on), runs the flow against it, and stops
+            it on exit. The run was recorded in that server's database: the SQLite
+            file under PREFECT_HOME, ~/.prefect/prefect.db by default, not the
+            database of the server on port 47251.
+
+            Evidence, the output around the flow's logs:
+              INFO | prefect - Starting temporary server on http://127.0.0.1:8586
+              INFO | Flow run 'granite-caiman' - Finished in state Completed()
+              INFO | prefect - Stopping temporary server on http://127.0.0.1:8586
+            and `make prefect-runs` says "No flow runs found."
+
+            Fix: give every Prefect command the API URL:
+              export PREFECT_API_URL=http://127.0.0.1:47251/api
+              uv run --env-file shell.env --group prefect python src/starter_prefect/briefing.py
+            (no "temporary server" line; the run is in `make prefect-runs`). The
+            Makefile's prefect-* targets set it; so should anything that runs flows.
+
+            Lesson: "it ran but the UI is empty" is almost always a missing or
+            wrong API URL, and the "temporary server" line says so. With the same
+            PREFECT_HOME as the real server the temporary server writes into the
+            same SQLite file, and the run does show up: one more reason to set
+            the URL instead of relying on where files happen to be.
+        """,
+        prefect=True,
+    ),
+    Scenario(
+        title="The run is green, but nothing was delivered",
+        symptom="""
+            To make the briefing faster we made delivery fire-and-forget (and
+            dropped the retries, "the outbox never fails"). Today's run for
+            2026-12-03 is Completed, green in the UI, but the outbox is empty. In
+            the run's graph the `deliver` task is red.
+        """,
+        reproduce=[
+            *PREFECT_UP,
+            "make backfill DAYS=2026-12-03",
+            'make prefect-run DAY=2026-12-03 PARAMS="-p fail_first_delivery=true"',
+            "ls data/actions/outbox",
+        ],
+        edits=[
+            (
+                "src/starter_prefect/briefing.py",
+                "@task(retries=2, retry_delay_seconds=2)\n",
+                "@task\n",
+            ),
+            (
+                "src/starter_prefect/briefing.py",
+                "    return deliver(briefing, fail_first_delivery)\n",
+                "    deliver.submit(briefing, fail_first_delivery)  # do not wait for it\n"
+                "    return briefing\n",
+            ),
+        ],
+        hints=[
+            "Where does a Prefect flow run's final state come from?",
+            "What happens to a task's failure when nothing waits on its future?",
+            "Look at the last lines of the flow function.",
+        ],
+        solution="""
+            Root cause: the flow's final state comes from what the function returns
+            or raises. `deliver.submit(...)` returns a future that nothing resolves;
+            the task fails (the first attempt fails and there are no retries left),
+            but the failure never reaches the flow, which returns the briefing path
+            and is Completed.
+
+            Evidence, in the served process's log:
+              ERROR | Task run 'deliver-a08' - Finished in state Failed('Task run
+              encountered an exception ConnectionError: simulated: the outbox did
+              not answer on the first attempt')
+              INFO  | Flow run 'splendid-cuscus' - Finished in state Completed()
+            and `make prefect-check`:
+              PROBLEM task deliver-a08 Failed inside flow run splendid-cuscus,
+              which is Completed (an unawaited future?)
+
+            Fix: return (or `.result()`) the future: `return deliver(briefing,
+            fail_first_delivery)` as before, and keep the retries on the task that
+            talks to the outside world.
+
+            Lesson: Prefect fails a flow for an exception that propagates, or for
+            a failed state it returns. A submitted future nobody waits on, or a
+            task called with return_state=True, fails quietly. Dagster has no
+            equivalent trap: a failed op fails its run.
+        """,
+        prefect=True,
+    ),
+    Scenario(
+        title="The briefing fails: the file does not exist",
+        symptom="""
+            I ran the briefing by hand for 2026-12-07 from the Prefect UI ("Run",
+            day 2026-12-07). It failed at once with DayNotReady. Is Prefect
+            reading the wrong folder?
+        """,
+        reproduce=[
+            *PREFECT_UP,
+            "make prefect-run DAY=2026-12-07",
+            "ls data/warehouse/temperatures",
+        ],
+        edits=[],
+        hints=[
+            "Read the whole error message, not just the exception name.",
+            "Who writes data/warehouse/temperatures/<day>.parquet?",
+            "Has Dagster materialized that day in this copy?",
+        ],
+        solution="""
+            Root cause: nothing is wrong with Prefect. Dagster has not produced
+            temperatures for 2026-12-07 in this deployment, and the flow only reads
+            Dagster's curated files; it never builds them.
+
+            Evidence, the flow run's error:
+              DayNotReady: .../data/warehouse/temperatures/2026-12-07.parquet does
+              not exist: Dagster has not produced temperatures for 2026-12-07 yet
+              (materialize it first: make backfill DAYS=2026-12-07)
+            and `ls data/warehouse/temperatures` has no such file.
+
+            Fix: `make handoff-on`, then `make backfill DAYS=2026-12-07` in
+            Dagster: once the key check passed, the sensor hands the day off and
+            the briefing starts by itself. (Berlin had frost that day, so the run
+            then pauses for approval: `make prefect-approve RUN=<id>`.) Running it
+            by hand again also works once the file exists. `make prefect-check`
+            keeps listing the failed run for the rest of the window.
+
+            Lesson: runs started by the event can only come after Dagster built and
+            checked the day; runs started by hand or by a Prefect schedule can
+            come before. The flow fails loudly instead of briefing on nothing.
+        """,
+        prefect=True,
+    ),
+    Scenario(
+        title="A briefing run hangs and never finishes",
+        symptom="""
+            The briefing for 2026-12-01 has been "running" for an hour. Its served
+            process is alive and the logs stopped after "Pausing flow". Should we
+            restart the served process? 2026-12-03 went through fine in seconds.
+        """,
+        reproduce=[
+            *PREFECT_UP,
+            "make handoff-on",
+            "make backfill DAYS=2026-12-01",
+            "make prefect-check",
+        ],
+        edits=[],
+        hints=[
+            "What is the run's state, exactly? Not the process's.",
+            "What is different about 2026-12-01's data?",
+            "Read the flow: what does it do when a reading is flagged?",
+        ],
+        solution="""
+            Root cause: not a hang. Berlin had frost on 2026-12-01, so the flow
+            flagged it and paused for a person's approval (`pause_flow_run` with a
+            form). The run is Paused, not Running; the process waits for an answer.
+
+            Evidence, the served process's log:
+              INFO | Flow run 'shaggy-foxhound' - Unusual readings: frost: minimum -1.2 C is below 0.0 C
+              INFO | Flow run 'shaggy-foxhound' - Pausing flow, execution will continue when this flow run is resumed.
+            `make prefect-check`:
+              WARNING run Paused, waiting for approval: shaggy-foxhound [2026-12-01] (1db83cd7)
+            Restarting the served process instead ended the run:
+              ERROR | Flow run 'shaggy-foxhound' - Crash detected! Execution was aborted by a termination signal.
+
+            Fix: answer it. In the UI, the run's page has a Resume button with the
+            form (approve, note); or `make prefect-approve RUN=<id> NOTE="..."`
+            (APPROVE=false rejects it: the run ends Cancelled, nothing is
+            delivered). Do not restart the served process: that kills the waiting
+            run (it ends Crashed). Unanswered, the pause times out after an hour
+            (APPROVAL_TIMEOUT_S) and Prefect fails the run (pause_flow_run's
+            docstring in 3.9.8; not waited out here).
+
+            Lesson: Prefect can stop a run to ask a person, which Dagster cannot.
+            Check the state name before treating a quiet run as stuck.
+        """,
+        prefect=True,
+    ),
+    Scenario(
+        title="The handoff sensor is on, but says Prefect is not configured",
+        symptom="""
+            We switched the handoff sensor on and materialized 2026-12-03. Every
+            tick of temperatures_to_prefect is "Skipped" with "Prefect not
+            configured", although the Prefect server is running and the URL is in
+            our notes.
+        """,
+        reproduce=[
+            "make prefect-server                        # terminal 1",
+            "make prefect-serve                         # terminal 2",
+            "make dev                                   # terminal 3",
+            "make handoff-on",
+            "make backfill DAYS=2026-12-03",
+            "make deploy-check CHECK_URL=http://127.0.0.1:47252",
+        ],
+        edits=[],
+        hints=[
+            "The sensor runs in a Dagster process. Which one, and with which environment?",
+            "What is the difference between `make dev` and `make dev-handoff`?",
+            "The skip message names the variable.",
+        ],
+        solution="""
+            Root cause: PREFECT_API_URL is not set in the process that evaluates
+            the sensor (the code server `make dev` starts). The sensor reads it on
+            every tick and skips without it, by design, so the code location keeps
+            loading where Prefect is not set up.
+
+            Evidence: the sensor's ticks in the UI (Automation, the sensor, Ticks):
+              Prefect not configured: PREFECT_API_URL is not set where this code
+              location runs. Nothing handed off; new days wait until it is set.
+            `make deploy-check` shows the sensor RUNNING with ticks and none failed.
+
+            Fix: run Dagster with the variable: `make dev-handoff` (or
+            PREFECT_API_URL=http://127.0.0.1:47251/api in .env; in deploy/, the
+            usercode container's environment, which compose.prefect.yaml sets).
+            Days skipped meanwhile were not consumed: 2026-12-03 is handed off on
+            the next tick after the restart.
+
+            Lesson: a sensor runs in the code server, so it sees the code server's
+            environment, not your shell's or the daemon's.
+        """,
+        prefect=True,
     ),
 ]

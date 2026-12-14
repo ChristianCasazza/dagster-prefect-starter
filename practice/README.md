@@ -1,6 +1,7 @@
 # The break-it lab
 
-Twelve small Dagster problems to diagnose, each on a broken **copy** of this
+Twelve small Dagster problems to diagnose, and eight about the Prefect
+handoff downstream of Dagster, each on a broken **copy** of this
 project. You get what a customer would send you, a way to see what they saw,
 hints if you need them, and the answer when you are done. Your real tree is
 never touched.
@@ -36,6 +37,32 @@ that is not already in use: `make dev DEV_PORT=43150`. Fix the copy as you like;
 | 10 | Load is fine, every run fails on config | `dg.EnvVar`, run environment |
 | 11 | Materializing one landing table is refused | `can_subset` |
 | 12 | The daily job fails in cities_by_continent | partitioned assets in jobs |
+
+Scenarios 13 to 20 need Prefect (marked `[Prefect]` by `make lab ARGS=list`).
+The copy's make targets install the optional `prefect` group into the copy's
+own `.venv`; without Prefect, the lab and its test work as before.
+
+| # | Scenario | Area |
+|---|---|---|
+| 13 | Dagster finished, but no briefing was ever made | the handoff sensor's status |
+| 14 | Prefect receives the event, but no flow run starts | event triggers |
+| 15 | Every briefing run sits in Late | work pools and workers |
+| 16 | The flow ran, but the Prefect UI shows nothing | `PREFECT_API_URL`, the temporary server |
+| 17 | The run is green, but nothing was delivered | final state, unawaited futures |
+| 18 | The briefing fails: the file does not exist | who builds the data |
+| 19 | A briefing run hangs and never finishes | pausing for approval |
+| 20 | The handoff sensor is on, but says Prefect is not configured | the code server's environment |
+
+**Running a Prefect scenario.** Each one runs a Prefect server, usually the
+served flow, and Dagster, in three terminals inside the copy (`start` lists
+them). The copy's `.env` puts them on their own ports (Dagster's UI on
+`127.0.0.1:47252`, Prefect's on `127.0.0.1:47251`), clear of `make dev` on
+3000 and of your own `make prefect-server` on 47231. Run one Prefect
+scenario at a time, and stop its three commands (Ctrl-C) before `reset`.
+Prefect keeps its database in the copy's `data/`; `shell.env` stands in for
+a shell without the Makefile's settings (scenario 16) without touching
+`~/.prefect`. The two checks are `make prefect-check` and
+`make deploy-check CHECK_URL=http://127.0.0.1:47252`.
 
 ## A method for each attempt
 
@@ -73,5 +100,7 @@ lines even when the run is green; `make check-defs` passing says the code
 
 Every scenario was run end to end when it was written: `start`, the
 reproduce commands (the key line in each solution is the real output of
-dagster 1.13.31, trimmed of paths and timestamps), the documented fix, and
-the passing command afterwards.
+dagster 1.13.31, and of prefect 3.9.8 in 13 to 20, trimmed of paths and
+timestamps), the documented fix, and the passing command afterwards. A
+Prefect scenario may have no edit (what breaks is how things are run); the
+test then checks only its text.

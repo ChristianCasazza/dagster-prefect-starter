@@ -22,6 +22,7 @@ from scenarios import SCENARIOS, EditDoesNotApply, Scenario
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / "practice" / ".work"
+LAB_DEV_PORT, LAB_PREFECT_PORT = 47252, 47251  # Prefect scenarios, written to the copy's .env
 INSTANCE = "telemetry:\n  enabled: false\npython_logs:\n  python_log_level: INFO\n"  # as make home
 
 
@@ -86,7 +87,17 @@ def start(n: int, scenario: Scenario) -> None:
     home = tree / "data" / "dagster_home"
     home.mkdir(parents=True)
     (home / "dagster.yaml").write_text(INSTANCE)
-    (tree / ".env").write_text(f"DAGSTER_HOME={home}\n" if scenario.dagster_home else "")
+    env = f"DAGSTER_HOME={home}\n" if scenario.dagster_home else ""
+    if scenario.prefect:  # ports of their own: never 3000, never the main Prefect server's
+        env += f"DEV_PORT={LAB_DEV_PORT}\nLOCAL_PREFECT_PORT={LAB_PREFECT_PORT}\n"
+        # For Prefect commands run without make (`uv run --env-file shell.env`):
+        # a stand-in for a shell where PREFECT_HOME is unset, whose default,
+        # ~/.prefect, the lab must not touch. No telemetry either.
+        shell_home = tree / "data" / "shell_prefect_home"
+        (tree / "shell.env").write_text(
+            f"PREFECT_HOME={shell_home}\nPREFECT_SERVER_ANALYTICS_ENABLED=false\nDO_NOT_TRACK=1\n"
+        )
+    (tree / ".env").write_text(env)
     try:
         apply_edits(scenario, tree)
     except EditDoesNotApply:
@@ -118,7 +129,8 @@ def main(argv: list[str]) -> None:
     if argv[0] == "list":
         for i, s in enumerate(SCENARIOS, 1):
             state = " (started)" if (WORK / str(i)).exists() else ""
-            print(f"{i:2}. {s.title}{state}")
+            needs = " [Prefect]" if s.prefect else ""
+            print(f"{i:2}. {s.title}{needs}{state}")
         return
     if len(argv) != 2:
         sys.exit(f"usage: lab.py {argv[0]} <number>")

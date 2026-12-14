@@ -22,7 +22,8 @@ def snapshot(tree: Path) -> dict[str, str]:
     return {
         str(p.relative_to(tree)): p.read_text()
         for p in tree.rglob("*")
-        if p.is_file() and p.suffix in {".py", ".csv", ".sql", ".toml"}
+        if p.is_file()
+        and (p.suffix in {".py", ".csv", ".sql", ".toml", ".yaml"} or p.name == "Makefile")
     }
 
 
@@ -42,7 +43,8 @@ def test_every_scenario_still_applies(n, pristine, tmp_path):
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(text)
     lab.apply_edits(scenario, tree)  # raises EditDoesNotApply when stale
-    assert snapshot(tree) != before, "the edit changed nothing"
+    if scenario.edits or not scenario.prefect:  # Prefect ones may break only how things run
+        assert snapshot(tree) != before, "the edit changed nothing"
     assert scenario.symptom.strip() and scenario.reproduce and scenario.solution.strip()
     assert len(scenario.hints) >= 2
 
