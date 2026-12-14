@@ -1,0 +1,87 @@
+# OPTIONAL: Prefect next to the Dagster stack, downstream of it. Used only
+# together with compose.yaml (make deploy-prefect-up runs
+# `compose -f compose.yaml -f compose.prefect.yaml up`). Three containers:
+#
+#   prefect-postgres  Prefect's own database (not Dagster's)
+#   prefect-server    API + UI + background services (triggers, scheduler...)
+#                     published on 127.0.0.1:DEPLOY_PREFECT_PORT
+#   prefect-flows     the briefing flow, served: registers the deployment and
+#                     its event trigger, then runs each flow run as a subprocess
+#
+# and one change to a Dagster container: usercode (where sensors execute)
+# gets PREFECT_API_URL, so the handoff sensor can send its event. Without
+# this file, the sensor skips with "Prefect not configured".
+# Credentials: LOCAL-ONLY placeholders (deploy/.env.example), never reuse them.
+
+services:
+  usercode:
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+
+  prefect-postgres:
+    # Prefect needs PostgreSQL 14.9 or newer; its first migration creates the
+    # pg_trgm extension, which the alpine image ships.
+    image: docker.io/library/postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${PREFECT_DB_USER:-prefect_local}
+      POSTGRES_PASSWORD: ${PREFECT_DB_PASSWORD:-local-only-not-a-secret}
+      POSTGRES_DB: ${PREFECT_DB_NAME:-prefect}
+    volumes:
+      - prefect_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  prefect-server:
+    # The same Dockerfile and lockfile as the Dagster image, plus the prefect group.
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        EXTRA_GROUPS: --group prefect
+    image: localhost/dagster_builder_prefect:latest
+    command: [prefect, server, start, --host, "0.0.0.0", --port, "4200"]
+    environment:
+      PREFECT_HOME: /opt/dagster/prefect_home
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"  # no telemetry from the server
+      DO_NOT_TRACK: "1"
+      PREFECT_SERVER_DATABASE_CONNECTION_URL: postgresql+asyncpg://${PREFECT_DB_USER:-prefect_local}:${PREFECT_DB_PASSWORD:-local-only-not-a-secret}@prefect-postgres:5432/${PREFECT_DB_NAME:-prefect}
+      # Where the UI in your browser finds the API (the published port).
+      PREFECT_SERVER_UI_API_URL: http://127.0.0.1:${DEPLOY_PREFECT_PORT:-47232}/api
+    ports:
+      - "127.0.0.1:${DEPLOY_PREFECT_PORT:-47232}:4200"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4200/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      prefect-postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  prefect-flows:
+    image: localhost/dagster_builder_prefect:latest
+    command: [python, -m, starter_prefect.serve]
+    environment:
+      PREFECT_HOME: /opt/dagster/prefect_home
+      DO_NOT_TRACK: "1"  # no analytics from the client
+      # Every Prefect client gets the API explicitly (else: a temporary server).
+      PREFECT_API_URL: http://prefect-server:4200/api
+      DATA_ROOT: /opt/dagster/data
+      ACTIONS_ROOT: /opt/dagster/actions
+    volumes:
+      - data:/opt/dagster/data:ro      # Dagster's outputs: read, never written
+      - actions:/opt/dagster/actions   # briefings and outbox
+    depends_on:
+      prefect-server:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  prefect_pgdata:
+  actions:

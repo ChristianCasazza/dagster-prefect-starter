@@ -19,8 +19,9 @@ ENV UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 # A non-root user owns the app, the instance directory and the data volume.
+# /opt/dagster/actions: the Prefect flows' outputs (compose.prefect.yaml).
 RUN useradd --create-home --uid 10001 dagster \
-    && mkdir -p /opt/dagster/app /opt/dagster/dagster_home /opt/dagster/data \
+    && mkdir -p /opt/dagster/app /opt/dagster/dagster_home /opt/dagster/data /opt/dagster/actions \
     && chown -R dagster:dagster /opt/dagster
 USER dagster
 WORKDIR /opt/dagster/app
@@ -28,11 +29,14 @@ WORKDIR /opt/dagster/app
 # Dependencies first (cached until pyproject.toml or uv.lock change), then
 # the code. `uv sync` installs the project itself in editable mode, so the
 # code keeps reading seeds/ next to src/, as on a laptop.
+# EXTRA_GROUPS: empty for the Dagster image; "--group prefect" builds the
+# Prefect image of compose.prefect.yaml from the same file and lockfile.
+ARG EXTRA_GROUPS=""
 COPY --chown=dagster:dagster pyproject.toml uv.lock README.md LICENSE ./
-RUN uv sync --frozen --no-dev --group deploy --no-install-project
+RUN uv sync --frozen --no-dev --group deploy $EXTRA_GROUPS --no-install-project
 COPY --chown=dagster:dagster src ./src
 COPY --chown=dagster:dagster seeds ./seeds
-RUN uv sync --frozen --no-dev --group deploy
+RUN uv sync --frozen --no-dev --group deploy $EXTRA_GROUPS
 
 # The instance (dagster.yaml) and the workspace (workspace.yaml) are baked
 # in: change them, then `make deploy-up` rebuilds.

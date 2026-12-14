@@ -3,7 +3,8 @@
 	deploy-run-daily deploy-run-day deploy-check lab \
 	prefect-server prefect-serve prefect-deploy prefect-worker prefect-run prefect-approve \
 	prefect-runs prefect-forget prefect-check dev-handoff handoff-on handoff-off \
-	deploy-prefect-up deploy-prefect-down deploy-prefect-clean deploy-prefect-ps deploy-prefect-check
+	deploy-prefect-up deploy-prefect-down deploy-prefect-clean deploy-prefect-ps deploy-prefect-logs \
+	deploy-prefect-check
 
 # Optional local settings (see .env.example); every variable set in .env is
 # exported to the commands below. Nothing in it is needed to run the starter.
@@ -244,3 +245,35 @@ handoff-on:
 
 handoff-off:
 	uv run python deploy/sensor.py --url $(SENSOR_URL) stop temperatures_to_prefect
+
+# --- The container stack plus Prefect: deploy/compose.prefect.yaml -----------
+# Same project name, volumes and network as deploy-up, three more containers.
+# Bring it down with deploy-prefect-down (deploy-down only knows compose.yaml).
+DEPLOY_PREFECT_PORT ?= 47232
+export DEPLOY_PREFECT_PORT
+DCP = cd deploy && $(COMPOSE) -f compose.yaml -f compose.prefect.yaml
+
+deploy-prefect-up: deploy-env
+	$(DCP) build usercode prefect-server
+	$(DCP) up -d --force-recreate
+	@echo "Dagster UI: http://127.0.0.1:$(DEPLOY_UI_PORT)  Prefect UI: http://127.0.0.1:$(DEPLOY_PREFECT_PORT)"
+	@echo "The handoff sensor ships STOPPED: make handoff-on SENSOR_URL=http://127.0.0.1:$(DEPLOY_UI_PORT)"
+
+deploy-prefect-down: deploy-env
+	$(DCP) down
+
+# Also deletes both databases, the Parquet outputs and the briefings.
+deploy-prefect-clean: deploy-env
+	$(DCP) down -v
+
+deploy-prefect-ps: deploy-env
+	$(DCP) ps
+
+deploy-prefect-logs: deploy-env
+	$(DCP) logs --tail=100 $(SERVICE)
+
+# Both sides of the handoff: Dagster (check.py) and Prefect (check_prefect.py).
+deploy-prefect-check:
+	@rc=0; uv run python deploy/check.py --url $(CHECK_URL) --hours $(CHECK_HOURS) || rc=1; \
+	echo; uv run python deploy/check_prefect.py --url http://127.0.0.1:$(DEPLOY_PREFECT_PORT)/api \
+		--deployment daily-temperature-briefing/served --hours $(CHECK_HOURS) || rc=1; exit $$rc
