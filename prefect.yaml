@@ -1,0 +1,37 @@
+# The work-pool way to run the briefing flow (make prefect-deploy, then
+# make prefect-worker). `prefect deploy` reads this file and registers the
+# deployment with the Prefect API; a worker polling the pool `briefings`
+# starts each run as a subprocess. Compare with src/starter_prefect/serve.py,
+# where one process both registers the deployment and runs it.
+#
+# Run it from the repository root with PREFECT_API_URL set (the Makefile
+# does). The deployment and the trigger are the same as the served ones;
+# run one of the two ways at a time, or one event starts two runs.
+
+name: dagster-builder
+prefect-version: 3.9.8
+
+# No build or push: a process worker on this machine runs the code in place.
+# At run time the worker changes into the directory deploy ran from.
+pull:
+  - prefect.deployments.steps.set_working_directory:
+      directory: "{{ $PREFECT_PROJECT_DIR }}"
+
+deployments:
+  - name: worker
+    description: Daily temperature briefing, started by the Dagster handoff event.
+    entrypoint: src/starter_prefect/briefing.py:temperature_briefing
+    work_pool:
+      name: briefings
+    # No schedule: the trigger below is what starts runs.
+    schedules: []
+    triggers:
+      - type: event
+        enabled: true
+        name: worker-briefing-on-dagster-handoff
+        match:
+          prefect.resource.id: dagster.asset.temperatures
+        expect:
+          - dagster.temperatures.day_ready
+        parameters:
+          day: "{{ event.payload.day }}"

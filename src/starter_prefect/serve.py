@@ -19,7 +19,7 @@ from starter.shared import HANDOFF_EVENT, HANDOFF_RESOURCE
 from starter_prefect.briefing import temperature_briefing
 
 ON_DAGSTER_HANDOFF = DeploymentEventTrigger(
-    name="dagster-temperatures-day-ready",
+    name="served-briefing-on-dagster-handoff",
     expect={HANDOFF_EVENT},
     match={"prefect.resource.id": HANDOFF_RESOURCE},
     parameters={"day": "{{ event.payload.day }}"},

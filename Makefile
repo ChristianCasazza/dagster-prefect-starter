@@ -1,6 +1,9 @@
 .PHONY: help install home dev check-defs materialize backfill query test lint format clean-data \
 	deploy-env deploy-build deploy-up deploy-down deploy-clean deploy-ps deploy-logs deploy-psql \
-	deploy-run-daily deploy-run-day deploy-check lab
+	deploy-run-daily deploy-run-day deploy-check lab \
+	prefect-server prefect-serve prefect-deploy prefect-worker prefect-run prefect-approve \
+	prefect-runs prefect-forget prefect-check dev-handoff handoff-on handoff-off \
+	deploy-prefect-up deploy-prefect-down deploy-prefect-clean deploy-prefect-ps deploy-prefect-check
 
 # Optional local settings (see .env.example); every variable set in .env is
 # exported to the commands below. Nothing in it is needed to run the starter.
@@ -16,6 +19,15 @@ export DATA_ROOT DAGSTER_HOME
 # set DEV_HOST=0.0.0.0 in .env (or run make dev DEV_HOST=0.0.0.0).
 DEV_HOST ?= 127.0.0.1
 DEV_PORT ?= 3000
+
+# Prefect (optional, downstream of Dagster): keep everything it writes on this
+# machine under data/ (its home, profiles, result storage and the local
+# server's SQLite database), never in ~/.prefect, and send no usage data
+# (the server's telemetry and the client's analytics, both on by default).
+PREFECT_HOME ?= $(abspath $(DATA_ROOT))/prefect_home
+PREFECT_SERVER_ANALYTICS_ENABLED ?= false
+DO_NOT_TRACK ?= 1
+export PREFECT_HOME PREFECT_SERVER_ANALYTICS_ENABLED DO_NOT_TRACK
 
 PARTITIONS = africa asia europe north_america oceania south_america
 SQL ?= SELECT * FROM '$(DATA_ROOT)/warehouse/capital_cities.parquet'
@@ -43,6 +55,14 @@ help:
 	@echo "make deploy-clean remove the containers and delete the stack's two volumes"
 	@echo ""
 	@echo "make lab          the break-it lab (practice/README.md): make lab ARGS=\"start 1\""
+	@echo ""
+	@echo "Prefect downstream of Dagster (optional; the targets install the prefect group):"
+	@echo "make prefect-server  Prefect server + UI on http://127.0.0.1:$(LOCAL_PREFECT_PORT) (state in $(PREFECT_HOME))"
+	@echo "make prefect-serve   serve the briefing flow with its event trigger (one process)"
+	@echo "make prefect-deploy / prefect-worker   or: the work-pool way (prefect.yaml)"
+	@echo "make dev-handoff     make dev with PREFECT_API_URL set, then: make handoff-on"
+	@echo "make prefect-run DAY=2026-12-03 / prefect-runs / prefect-check / prefect-approve RUN=<id>"
+	@echo "make deploy-prefect-up  the container stack plus Prefect (deploy/compose.prefect.yaml)"
 
 install:
 	uv sync
@@ -155,3 +175,72 @@ deploy-run-day: deploy-env
 # --- The break-it lab: practice/ -------------------------------------------
 lab:
 	uv run python practice/lab.py $(ARGS)
+
+# --- Prefect downstream of Dagster: src/starter_prefect/, prefect.yaml ------
+# Every Prefect command gets PREFECT_API_URL explicitly. Without it, Prefect 3
+# starts a temporary server for each command, and the UI shows nothing.
+# PREFECT_API_URL is deliberately NOT exported to the other targets: the
+# Dagster sensor treats "unset" as "Prefect not configured" (dev-handoff sets it).
+LOCAL_PREFECT_PORT ?= 47231
+LOCAL_PREFECT_API = http://127.0.0.1:$(LOCAL_PREFECT_PORT)/api
+DEPLOYMENT ?= served
+SENSOR_URL ?= http://127.0.0.1:$(DEV_PORT)
+# (Prefect creates its home folder but not the folders above it.)
+PREFECT = mkdir -p $(PREFECT_HOME) && PREFECT_API_URL=$(LOCAL_PREFECT_API) uv run --group prefect
+
+prefect-server:
+	$(PREFECT) prefect server start --host 127.0.0.1 --port $(LOCAL_PREFECT_PORT)
+
+# The simple way: one process registers the deployment (with its event
+# trigger) and runs every flow run as a subprocess of itself.
+prefect-serve:
+	$(PREFECT) python -m starter_prefect.serve
+
+# The second way: a process work pool, the deployment from prefect.yaml and a
+# worker. prefect.yaml reads PREFECT_PROJECT_DIR: where the worker runs the code.
+PREFECT_PROJECT_DIR = $(CURDIR)
+prefect-deploy:
+	$(PREFECT) prefect work-pool create briefings --type process --overwrite
+	$(PREFECT) prefect --no-prompt deploy --all
+
+prefect-worker:
+	$(PREFECT) prefect worker start --pool briefings
+
+# A run by hand, without Dagster: make prefect-run DAY=2026-12-01 [DEPLOYMENT=worker]
+# [PARAMS="-p fail_first_delivery=true -p require_approval=false"]
+prefect-run:
+	$(PREFECT) prefect deployment run daily-temperature-briefing/$(DEPLOYMENT) -p day=$(DAY) $(PARAMS)
+
+# Answer a run paused for approval (the UI's Resume button does the same):
+# make prefect-approve RUN=<flow run id> [APPROVE=false] [NOTE="..."]
+prefect-approve:
+	$(PREFECT) python -c "import sys; from prefect.flow_runs import resume_flow_run; \
+		resume_flow_run(sys.argv[1], run_input={'approve': sys.argv[2] == 'true', 'note': sys.argv[3]})" \
+		"$(RUN)" "$(or $(APPROVE),true)" "$(NOTE)"
+
+# Remove a deployment AND its triggers. Deleting only the deployment (UI or
+# prefect deployment delete) leaves its trigger behind, failing on every event.
+prefect-forget:
+	$(PREFECT) python -c "import sys; from prefect.client.orchestration import get_client; \
+		c = get_client(sync_client=True).__enter__(); d = c.read_deployment_by_name(sys.argv[1]); \
+		c.delete_resource_owned_automations(f'prefect.deployment.{d.id}'); c.delete_deployment(d.id); \
+		print('deleted', sys.argv[1], 'and its triggers')" daily-temperature-briefing/$(DEPLOYMENT)
+
+prefect-runs:
+	$(PREFECT) prefect flow-run ls --limit 10
+
+prefect-check:
+	uv run python deploy/check_prefect.py --url $(LOCAL_PREFECT_API) \
+		--deployment daily-temperature-briefing/$(DEPLOYMENT) --hours $(CHECK_HOURS) $(CHECK_ARGS)
+
+# make dev, with the sensor pointed at the local Prefect server.
+dev-handoff:
+	@$(MAKE) --no-print-directory dev PREFECT_API_URL=$(LOCAL_PREFECT_API)
+
+# Start/stop the handoff sensor (it ships STOPPED) through a running Dagster
+# webserver: make dev by default, the stack with SENSOR_URL=http://127.0.0.1:43117.
+handoff-on:
+	uv run python deploy/sensor.py --url $(SENSOR_URL) start temperatures_to_prefect
+
+handoff-off:
+	uv run python deploy/sensor.py --url $(SENSOR_URL) stop temperatures_to_prefect
