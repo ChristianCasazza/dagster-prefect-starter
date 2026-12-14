@@ -456,8 +456,8 @@ SCENARIOS = [
         edits=[
             (
                 "src/starter/defs/resources.py",
-                'data_dir=os.environ.get("DATA_ROOT", str(PROJECT_ROOT / "data")),',
-                'data_dir=dg.EnvVar("WAREHOUSE_DIR"),',
+                "data_dir=str(data_root())",
+                'data_dir=dg.EnvVar("WAREHOUSE_DIR")',
             )
         ],
         hints=[

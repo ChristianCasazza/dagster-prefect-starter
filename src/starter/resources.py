@@ -11,6 +11,8 @@ from pathlib import Path
 import dagster as dg
 import polars as pl
 
+from starter.shared import table_path
+
 
 class LocalStorage(dg.ConfigurableResource):
     data_dir: str
@@ -24,8 +26,6 @@ class LocalStorage(dg.ConfigurableResource):
 
     def table_path(self, asset: str, partition: str | None = None) -> Path:
         """``<data_dir>/warehouse/<asset>.parquet``, or one file per partition
-        under ``<data_dir>/warehouse/<asset>/``."""
-        base = Path(self.data_dir) / "warehouse"
-        if partition is None:
-            return base / f"{asset}.parquet"
-        return base / asset / f"{partition}.parquet"
+        under ``<data_dir>/warehouse/<asset>/`` (``starter.shared``, which the
+        Prefect flows use too)."""
+        return table_path(self.data_dir, asset, partition)
