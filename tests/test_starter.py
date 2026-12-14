@@ -4,6 +4,7 @@ Offline: every input is a file under ``seeds/``.
 """
 
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import dagster as dg
@@ -12,6 +13,7 @@ import pytest
 
 from starter.defs.clean.countries import countries
 from starter.defs.landing.seeds import seed_landing
+from starter.defs.landing.temperatures import temperatures_landing
 from starter.io_manager import ParquetIOManager
 from starter.resources import LocalStorage
 
@@ -44,11 +46,17 @@ def test_definitions_load(defs):
         "cities",
         "capital_cities",
         "cities_by_continent",
+        "temperatures_landing",
+        "temperatures",
     }
     checks = {k.name for k in graph.asset_check_keys}
-    assert checks == {"countries_iso3_is_a_key", "cities_keys_not_null"}
-    schedule = defs.resolve_schedule_def("daily_refresh_schedule")
-    assert schedule.default_status == dg.DefaultScheduleStatus.STOPPED
+    assert checks == {
+        "countries_iso3_is_a_key",
+        "cities_keys_not_null",
+        "temperatures_date_city_is_a_key",
+    }
+    for name in ("daily_refresh_schedule", "temperatures_daily_schedule"):
+        assert defs.resolve_schedule_def(name).default_status == dg.DefaultScheduleStatus.STOPPED
     sensor = defs.resolve_sensor_def("serving_automation_sensor")
     assert sensor.default_status == dg.DefaultSensorStatus.STOPPED
 
@@ -92,6 +100,56 @@ def test_every_partition(defs, data_root):
         assert part.height > 0, key
         total += part.height
     assert total == 17
+
+
+def test_daily_partitions_backfill(defs, data_root):
+    """One run per day, as `make backfill` does: one file per day, key check per run."""
+    job = defs.resolve_job_def("temperatures_daily")
+    instance = dg.DagsterInstance.ephemeral()
+    days = job.partitions_def.get_partition_keys()
+    assert days[0] == "2026-12-01" and days[-1] == "2026-12-07"
+    for day in days:
+        result = job.execute_in_process(partition_key=day, instance=instance)
+        assert result.success
+        assert all(c.passed for c in result.get_asset_check_evaluations())
+        part = pl.read_parquet(data_root / "warehouse" / "temperatures" / f"{day}.parquet")
+        assert part.height == 4 and part["date"].unique().cast(pl.Utf8).to_list() == [day]
+
+
+def test_schedule_requests_the_latest_day(defs):
+    schedule = defs.resolve_schedule_def("temperatures_daily_schedule")
+    tick = datetime(2026, 12, 5, 7, tzinfo=UTC)
+    with dg.instance_for_test() as instance:
+        context = dg.build_schedule_context(instance=instance, scheduled_execution_time=tick)
+        requests = schedule.evaluate_tick(context).run_requests
+    assert [r.partition_key for r in requests] == ["2026-12-04"]
+
+
+def test_guard_compares_a_partition_with_itself(tmp_path):
+    """A small day after a large one passes; the same day shrinking fails."""
+    seeds = tmp_path / "seeds"
+    shutil.copytree(SEEDS, seeds)
+    rows = (seeds / "temperatures.csv").read_text().splitlines()
+    day1 = [r for r in rows if r.startswith("2026-12-01")]
+    day2 = [r for r in rows if r.startswith("2026-12-02")][:1]  # one city only
+    (seeds / "temperatures.csv").write_text("\n".join([rows[0], *day1, *day2]) + "\n")
+    storage = LocalStorage(data_dir=str(tmp_path / "data"), seeds_dir=str(seeds))
+    job = dg.Definitions(
+        assets=[temperatures_landing],
+        jobs=[dg.define_asset_job("landing", selection=[temperatures_landing])],
+        resources={"storage": storage, "io_manager": ParquetIOManager(storage=storage)},
+    ).resolve_job_def("landing")
+    instance = dg.DagsterInstance.ephemeral()
+    assert job.execute_in_process(partition_key="2026-12-01", instance=instance).success
+    assert job.execute_in_process(partition_key="2026-12-02", instance=instance).success
+
+    (seeds / "temperatures.csv").write_text("\n".join([rows[0], day1[0]]) + "\n")
+    result = job.execute_in_process(
+        partition_key="2026-12-01", instance=instance, raise_on_error=False
+    )
+    assert not result.success
+    failure = result.failure_data_for_node("temperatures_landing")
+    assert "temperatures_landing [2026-12-01]: 1 rows, down from 4" in failure.error.message
 
 
 def test_write_guard_refuses_a_large_shrink(tmp_path):

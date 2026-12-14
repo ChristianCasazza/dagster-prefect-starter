@@ -1,4 +1,4 @@
-.PHONY: help install home dev check-defs materialize query test lint format clean-data
+.PHONY: help install home dev check-defs materialize backfill query test lint format clean-data
 
 # Optional local settings (see .env.example); every variable set in .env is
 # exported to the commands below. Nothing in it is needed to run the starter.
@@ -23,6 +23,7 @@ help:
 	@echo "make dev          Dagster UI on http://localhost:$(DEV_PORT) (DEV_HOST=0.0.0.0 on WSL)"
 	@echo "make check-defs   load the definitions (dg check defs)"
 	@echo "make materialize  run the daily job, then every partition of cities_by_continent"
+	@echo "make backfill     run temperatures_daily for every day (DAYS=\"2026-12-03 ...\")"
 	@echo "make query        query the Parquet output with DuckDB (SQL=\"...\")"
 	@echo "make test         pytest"
 	@echo "make lint         ruff check + ruff format --check"
@@ -54,6 +55,14 @@ check-defs: home
 materialize: home
 	uv run dg launch --job daily_refresh
 	@for p in $(PARTITIONS); do uv run dg launch --assets cities_by_continent --partition $$p || exit 1; done
+
+# One run of temperatures_daily per day, the way a backfill launched from the
+# UI runs. Default: every day of the partitions definition; pick days with
+# make backfill DAYS="2026-12-03 2026-12-04".
+backfill: home
+	@days="$(DAYS)"; [ -n "$$days" ] || days=$$(uv run python -c \
+		"from starter.defs.landing.temperatures import DAYS; print(*DAYS.get_partition_keys())"); \
+	for d in $$days; do uv run dg launch --job temperatures_daily --partition $$d || exit 1; done
 
 query:
 	uv run python -c "import duckdb, sys; duckdb.sql(sys.argv[1]).show()" "$(SQL)"
