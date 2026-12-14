@@ -1,0 +1,22 @@
+# The UI and GraphQL API. Loads code only through workspace.yaml (gRPC to
+# the code server); reads and writes the instance in Postgres.
+# Put a reverse proxy with authentication in front before exposing it:
+# the webserver itself has no login.
+[Unit]
+Description=Dagster webserver (dagster-builder, http://127.0.0.1:3000)
+Wants=network-online.target dagster-builder-codeserver.service
+After=network-online.target postgresql.service dagster-builder-codeserver.service
+
+[Service]
+Type=simple
+User=dagster
+Group=dagster
+WorkingDirectory=/srv/dagster-builder/home
+EnvironmentFile=/srv/dagster-builder/dagster.env
+ExecStart=/srv/dagster-builder/app/.venv/bin/dagster-webserver -h 127.0.0.1 -p 3000 -w /srv/dagster-builder/home/workspace.yaml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
