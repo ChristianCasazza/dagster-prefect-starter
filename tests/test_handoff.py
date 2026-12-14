@@ -4,13 +4,15 @@ sensor posts to a tiny local HTTP server that records what it receives."""
 import json
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import dagster as dg
 import pytest
+import yaml
 
 from starter.defs.handoff import temperatures_to_prefect
-from starter.shared import HANDOFF_EVENT
+from starter.shared import HANDOFF_EVENT, HANDOFF_RESOURCE, PROJECT_ROOT
 
 
 @pytest.fixture
@@ -58,8 +60,10 @@ def env(tmp_path, monkeypatch):
         def materialize(day):
             assert job.execute_in_process(partition_key=day, instance=instance).success
 
-        def tick(cursor):
-            context = dg.build_sensor_context(instance=instance, cursor=cursor, definitions=defs)
+        def tick(cursor, started=None):  # started: when the sensor was switched on
+            context = dg.build_sensor_context(
+                instance=instance, cursor=cursor, definitions=defs, last_sensor_start_time=started
+            )
             data = temperatures_to_prefect.evaluate_tick(context)
             return data.skip_message, data.cursor
 
@@ -68,13 +72,13 @@ def env(tmp_path, monkeypatch):
 
 def test_first_tick_does_not_replay_history(env, prefect_api):
     materialize, tick = env
-    materialize("2026-12-02")
-    message, cursor = tick(None)
-    assert message == "First tick: existing materializations are not handed off."
+    materialize("2026-12-02")  # before the sensor was started
+    started = time.time()
+    materialize("2026-12-03")  # after the start, before the first tick
+    message, cursor = tick(None, started)
+    assert message == "Handed off to Prefect: 2026-12-03."
+    assert [body[0]["payload"]["day"] for _, body in prefect_api] == ["2026-12-03"]
     assert tick(cursor)[0] == "Handed off to Prefect: nothing new."
-    assert prefect_api == []
-    materialize("2026-12-03")
-    assert tick(cursor)[0] == "Handed off to Prefect: 2026-12-03."
 
 
 def test_hands_off_each_checked_day_once_and_again_after_a_rerun(env, prefect_api):
@@ -121,3 +125,12 @@ def test_direct_deployment_run_alternative(env, prefect_api, monkeypatch):
 
 def test_sensor_ships_stopped():
     assert temperatures_to_prefect.default_status == dg.DefaultSensorStatus.STOPPED
+
+
+def test_prefect_yaml_trigger_listens_for_this_event():
+    """prefect.yaml repeats the event name (YAML cannot import it): keep them equal."""
+    config = yaml.safe_load((PROJECT_ROOT / "prefect.yaml").read_text())
+    (trigger,) = config["deployments"][0]["triggers"]
+    assert trigger["expect"] == [HANDOFF_EVENT]
+    assert trigger["match"] == {"prefect.resource.id": HANDOFF_RESOURCE}
+    assert trigger["parameters"] == {"day": "{{ event.payload.day }}"}

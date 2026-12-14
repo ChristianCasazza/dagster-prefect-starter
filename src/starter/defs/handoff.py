@@ -18,9 +18,10 @@ Prefect deployment triggered by that event runs the briefing flow
 * Cursor: the storage id of the last materialization dealt with. Each
   materialization is handed off once (or skipped once, if its check failed).
   A re-run that materializes a day again is new data and is handed off again.
-  The first tick starts the cursor at the latest existing materialization:
-  starting the sensor does not replay history. Stopping and starting it
-  keeps the cursor, so days materialized while it was stopped go out later.
+  The first tick starts the cursor at the last materialization before the
+  sensor was started: starting it does not replay history. Stopping and
+  starting it keeps the cursor, so days materialized while it was stopped
+  go out when it runs again.
 * Not configured: without ``PREFECT_API_URL`` every tick is skipped with
   "Prefect not configured" and nothing is consumed; days materialized
   meanwhile are handed off once it is set. Prefect itself is never imported
@@ -102,23 +103,20 @@ def hand_off(day: str, run_id: str) -> str:
     description="Hands each checked day of temperatures to Prefect (event to $PREFECT_API_URL).",
 )
 def temperatures_to_prefect(context: dg.SensorEvaluationContext):
-    def materializations(after: int | None = None, oldest_first: bool = True, limit: int = 100):
-        records_filter = dg.AssetRecordsFilter(asset_key=TEMPERATURES, after_storage_id=after)
-        return context.instance.fetch_materializations(
-            records_filter, limit=limit, ascending=oldest_first
-        ).records
-
-    if context.cursor is None:  # first tick ever: start after what already exists
-        latest = materializations(oldest_first=False, limit=1)
+    if context.cursor is None:  # first tick ever: skip what existed when it was started
+        before = dg.AssetRecordsFilter(
+            asset_key=TEMPERATURES, before_timestamp=context.last_sensor_start_time
+        )
+        latest = context.instance.fetch_materializations(before, limit=1).records  # newest first
         context.update_cursor(str(latest[0].storage_id if latest else 0))
-        return dg.SkipReason("First tick: existing materializations are not handed off.")
     if not os.environ.get("PREFECT_API_URL"):
         return dg.SkipReason(
             "Prefect not configured: PREFECT_API_URL is not set where this code location runs. "
             "Nothing handed off; new days wait until it is set."
         )
     handed = []
-    for record in materializations(after=int(context.cursor)):
+    after = dg.AssetRecordsFilter(asset_key=TEMPERATURES, after_storage_id=int(context.cursor))
+    for record in context.instance.fetch_materializations(after, limit=100, ascending=True).records:
         day = record.partition_key
         result = key_check_result(context.instance, record.run_id, day)
         if result == "pending":
