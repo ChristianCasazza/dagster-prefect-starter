@@ -6,7 +6,8 @@
 export
 
 DATA_ROOT ?= $(CURDIR)/data
-DAGSTER_HOME ?= $(DATA_ROOT)/dagster_home
+# Dagster requires an absolute DAGSTER_HOME.
+DAGSTER_HOME ?= $(abspath $(DATA_ROOT))/dagster_home
 export DATA_ROOT DAGSTER_HOME
 
 # Where the UI listens. On WSL, a Windows browser may not reach 127.0.0.1:
@@ -15,7 +16,7 @@ DEV_HOST ?= 127.0.0.1
 DEV_PORT ?= 3000
 
 PARTITIONS = africa asia europe north_america oceania south_america
-SQL ?= SELECT * FROM 'data/warehouse/capital_cities.parquet'
+SQL ?= SELECT * FROM '$(DATA_ROOT)/warehouse/capital_cities.parquet'
 
 help:
 	@echo "make install      uv sync, a local Dagster instance, .env from .env.example"
@@ -26,14 +27,18 @@ help:
 	@echo "make test         pytest"
 	@echo "make lint         ruff check + ruff format --check"
 	@echo "make format       ruff format + ruff check --fix"
-	@echo "make clean-data   delete $(DATA_ROOT) (outputs and Dagster run history)"
+	@echo "make clean-data   delete $(DATA_ROOT) (outputs and run history), recreate an empty instance"
 
 install:
 	uv sync
 	@$(MAKE) --no-print-directory home
 	@if [ ! -f .env ]; then cp .env.example .env && echo "Created .env from .env.example"; fi
+	@grep -q '^DAGSTER_HOME=' .env || { echo "DAGSTER_HOME=$(DAGSTER_HOME)" >> .env; \
+		echo "Pinned DAGSTER_HOME=$(DAGSTER_HOME) in .env"; }
 
 # A persistent local Dagster instance: runs, schedules and sensor state live here.
+# Dagster's CLI reads .env from the current directory, so the DAGSTER_HOME line
+# that install writes there also applies to a plain `uv run dg launch ...`.
 home:
 	@mkdir -p $(DAGSTER_HOME)
 	@if [ ! -f $(DAGSTER_HOME)/dagster.yaml ]; then \
@@ -66,3 +71,4 @@ format:
 
 clean-data:
 	rm -rf $(DATA_ROOT)
+	@$(MAKE) --no-print-directory home
