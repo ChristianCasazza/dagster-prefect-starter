@@ -7,7 +7,8 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-    # Bump the three Dagster pins together.
+    # Bump every Dagster pin together (here, dev and deploy): the libraries
+    # (dagster-postgres) use 0.X.Y numbering for dagster 1.X.Y.
     "dagster==1.13.31",
     "duckdb>=1.5,<2",
     "polars>=1.8",
@@ -21,6 +22,14 @@ dev = [
     "dagster-webserver==1.13.31",
     "pytest>=8.0",
     "ruff>=0.7.0",
+]
+# What the container image in deploy/ adds to the runtime dependencies:
+# Postgres storage for the instance, the webserver for the UI container, and
+# dagster-k8s so the same image can run as a Kubernetes run pod (deploy/kubernetes).
+deploy = [
+    "dagster-k8s==0.29.31",
+    "dagster-postgres==0.29.31",
+    "dagster-webserver==1.13.31",
 ]
 
 [build-system]
@@ -41,6 +50,9 @@ directory_type = "project"
 [tool.dg.project]
 root_module = "starter"
 code_location_target_module = "starter.definitions"
+# The location name in the UI. Without it, dg uses the folder name, which
+# differs inside the deploy/ image (/opt/dagster/app).
+code_location_name = "dagster_builder"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
