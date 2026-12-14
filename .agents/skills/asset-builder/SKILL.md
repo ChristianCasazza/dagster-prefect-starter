@@ -4,9 +4,9 @@ description: >
   Add or change Dagster assets in this repository with plain Dagster 1.13:
   a new input (seed file or API), a clean dataset with a column contract,
   checks and a write guard, a SQL or Polars serving table, a partitioned
-  asset, a schedule or sensor, or a resource. Use for requests like "add a
-  dataset", "ingest this CSV/API", "add a check", "partition this asset",
-  "schedule this", "add a SQL table".
+  asset (static or daily), a schedule, a backfill, a sensor, or a resource.
+  Use for requests like "add a dataset", "ingest this CSV/API", "add a check",
+  "partition this asset by day", "backfill", "schedule this", "add a SQL table".
 ---
 
 # Asset builder
@@ -25,11 +25,14 @@ screen.
 | a typed, checked version of a landing table | `defs/clean/<name>.py` (step 2) |
 | a join or aggregate people query | `defs/serving/<name>.py` (+ `.sql` for DuckDB) (step 3) |
 | produced in slices (per day, region, year) | add `partitions_def=` (step 4) |
+| published a day at a time | copy `defs/landing/temperatures.py` + `defs/clean/temperatures.py` (step 4) |
 
 ## 1. Landing
 
 Seed: add `"<name>_landing": ("<file>.csv", "<description>")` to `SEEDS`.
-The multi-asset reads it with every column as text.
+The multi-asset reads it with every column as text and passes each table
+through `guard_row_count(context, frame, key=key)` (a multi-asset has several
+keys, so the guard is told which).
 
 API: one asset per source, in group `landing`, returning the response as a
 DataFrame, no typing yet:
@@ -38,8 +41,12 @@ DataFrame, no typing yet:
 @dg.asset(
     group_name="landing", kinds={"api", "polars"}, tags={"cadence": "daily"}, description="..."
 )
-def stations_landing(weather_api: WeatherApi) -> pl.DataFrame:
-    return pl.DataFrame(weather_api.stations())
+def stations_landing(
+    context: dg.AssetExecutionContext, weather_api: WeatherApi
+) -> pl.DataFrame:
+    frame = pl.DataFrame(weather_api.stations())
+    guard_row_count(context, frame)
+    return frame
 ```
 
 ## 2. Clean (one module per dataset)
@@ -53,7 +60,11 @@ Copy `defs/clean/countries.py`. Keep its four parts:
    landing asset, casts with `COLUMNS`, calls `guard_row_count(context, frame)`
    and returns the DataFrame.
 4. An `@dg.asset_check(asset=<asset>, blocking=True)` that the key is unique
-   and not null, taking the asset as a parameter.
+   and not null, taking the asset as a parameter, with `key` in its name
+   (`tests/test_conventions.py` requires one per clean table). It runs after
+   the write: a failure skips downstream assets and fails the run, but this
+   asset's file is already replaced. What must never be written belongs in
+   a guard before the return.
 
 ## 3. Serving
 
@@ -68,10 +79,26 @@ Copy `defs/clean/countries.py`. Keep its four parts:
 
 `partitions_def=dg.StaticPartitionsDefinition([...])` or
 `dg.DailyPartitionsDefinition(start_date="YYYY-MM-DD")`; read
-`context.partition_key`. The IO manager writes one file per key. Do not tag
-a partitioned asset with the unpartitioned daily cadence: a job holds one
-partitions definition. Give it its own job and `@dg.schedule` returning
-`dg.RunRequest(partition_key=...)` if it needs one.
+`context.partition_key`. The IO manager writes one file per key, and
+`guard_row_count` compares a partition with that partition's last run.
+
+By day (the temperatures example):
+
+- One `DAYS = dg.DailyPartitionsDefinition(...)` in the landing module; the
+  clean module imports the constant, so day N reads day N upstream.
+- A check on a partitioned asset takes `partitions_def=DAYS` too; without it
+  the check loads every partition, including ones never built.
+- Do not tag partitioned assets `cadence=daily`: a job holds one partitions
+  definition. Add a job selecting the keys
+  (`dg.define_asset_job("<name>_daily", selection=dg.AssetSelection.assets(...))`)
+  and `dg.build_schedule_from_partitioned_job(job, name=..., hour_of_day=...,
+  default_status=dg.DefaultScheduleStatus.STOPPED)`, which requests the latest
+  complete day with the day as `run_key`.
+- Backfill: one run per day, `uv run dg launch --job <job> --partition <day>`
+  in a loop (`make backfill` does this for `temperatures_daily`), or a range
+  from the UI. `dg launch --partition-range` needs
+  `BackfillPolicy.single_run()` on every selected asset; do not add that
+  without making the asset, IO manager and guard handle several days.
 
 ## 5. Resources
 
@@ -94,9 +121,15 @@ values needs `.with_io_manager_key("io_manager")` on its specs.
 ```bash
 uv run python -c "import dagster as dg, inspect; print(inspect.signature(dg.<Api>))"   # any API you are unsure of
 make check-defs
-uv run dg launch --assets <new keys>          # or --partition <key>
+uv run dg launch --assets <new keys>          # or --partition <key>; from the repo root
 make test                                     # add a test that asserts on the new output
 make lint
 ```
+
+`make check-defs` passes even with a misspelled key in `deps=` or no
+`io_manager`; `make test` (`tests/test_conventions.py`) is what catches them.
+If a launch logs `no earlier row count in this Dagster instance`, the guard
+had no history: expected on a first run, otherwise `DAGSTER_HOME` is not set
+(run from the repository root after `make install`).
 
 Report the launch result and the check outcomes, not just "tests pass".

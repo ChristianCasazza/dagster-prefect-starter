@@ -2,8 +2,9 @@
 
 A small starter for building data pipelines with plain [Dagster](https://dagster.io),
 [Polars](https://pola.rs) and [DuckDB](https://duckdb.org). Fork it, run two
-commands, and you have a working asset graph with checks, partitions, a
-schedule, a sensor and tests, small enough to read end to end in one sitting.
+commands, and you have a working asset graph with checks, static and daily
+partitions, a backfill, schedules, a sensor and tests, small enough to read
+end to end in one sitting.
 
 It uses standard Dagster only: no helper library, no factories, no custom
 framework. Every concept is a few lines you can see, copy and change.
@@ -17,14 +18,22 @@ and `make`. No credentials, no network beyond installing packages.
 make install        # uv sync, a local Dagster instance under data/, .env from the example
 make check-defs     # load the definitions
 make materialize    # run the daily job, then every partition of cities_by_continent
+make backfill       # run the daily-partitioned temperatures job, one run per day
 make query          # SELECT * FROM the capital_cities output, with DuckDB
 make dev            # the Dagster UI on http://localhost:3000
 make test           # pytest
 ```
 
 Without `make`: `uv sync`, then `uv run dg check defs`, `uv run dg launch --job daily_refresh`,
-`uv run dg dev` and `uv run pytest`. Set `DAGSTER_HOME` to a directory if you
-want runs to persist between commands (the Makefile uses `data/dagster_home`).
+`uv run dg dev` and `uv run pytest`.
+
+**Where run history lives.** Dagster keeps runs and materializations in the
+instance at `DAGSTER_HOME` (an absolute path). `make install` writes
+`DAGSTER_HOME=<repo>/data/dagster_home` into `.env`, and Dagster's CLI reads
+`.env` from the current directory, so `uv run dg ...` from the repository root
+and the Makefile share one instance. Without it, each command gets a temporary
+instance that is deleted when it exits; the write guard (below) then has no
+history to compare with and logs a warning saying so.
 
 **On WSL**, a Windows browser may not reach the default address. Run
 `make dev DEV_HOST=0.0.0.0` (or set `DEV_HOST=0.0.0.0` in `.env`) and open
@@ -35,8 +44,8 @@ want runs to persist between commands (the Makefile uses `data/dagster_home`).
 
 ```
 pyproject.toml                    dependencies, ruff + pytest config; [tool.dg] names the code location
-Makefile                          install, dev, check-defs, materialize, query, test, lint
-seeds/                            countries.csv, cities.csv: the offline input data
+Makefile                          install, dev, check-defs, materialize, backfill, query, test, lint
+seeds/                            countries.csv, cities.csv, temperatures.csv: the offline input data
 src/starter/
   definitions.py                  the code location: @dg.definitions + load_from_defs_folder
   resources.py                    LocalStorage, the one ConfigurableResource (seed and Parquet paths)
@@ -45,13 +54,16 @@ src/starter/
   defs/                           everything here is loaded automatically
     resources.py                  registers storage + io_manager for every asset
     landing/seeds.py              @multi_asset(specs=[...]) built from one AssetSpec template
+    landing/temperatures.py       a daily-partitioned @asset: one day of the seed per run
     clean/countries.py            @asset with a column contract + a blocking key check
     clean/cities.py               @asset + a not-null check
+    clean/temperatures.py         daily-partitioned @asset + a partitioned key check
     serving/capital_cities.py     a SQL transform run with DuckDB over the Parquet files
     serving/capital_cities.sql    the SQL it runs
     serving/cities_by_continent.py  a partitioned asset (one partition per continent)
-    automation.py                 a job selected by tag, its schedule, an automation sensor
+    automation.py                 a job by tag + schedule, a partitioned job + schedule, a sensor
 tests/test_starter.py             loads the definitions and runs everything into a temp dir
+tests/test_conventions.py         project rules: layer groups, descriptions, key checks, io_manager
 docs/guide/                       the Dagster development guide (open index.html in a browser)
 AGENTS.md, .agents/skills/        working rules and a skill for AI assistants
 ```
@@ -60,11 +72,12 @@ The graph, left to right:
 
 ```
 seeds/*.csv -> countries_landing -> countries -+-> capital_cities        (DuckDB SQL)
-            -> cities_landing    -> cities    -+-> cities_by_continent   (partitioned)
+            -> cities_landing    -> cities    -+-> cities_by_continent   (one partition per continent)
+            -> temperatures_landing -> temperatures                      (one partition per day)
 ```
 
 Outputs are Parquet files under `data/warehouse/` (one file per asset, one
-per partition for partitioned assets).
+per partition for partitioned assets, such as `temperatures/2026-12-03.parquet`).
 
 ## How it is organised
 
@@ -78,12 +91,24 @@ per partition for partitioned assets).
   `dagster/column_schema` built from the same dict that casts the columns, so
   the UI shows the data dictionary.
 - **Checks on keys.** `countries_iso3_is_a_key` (unique and not null,
-  blocking) and `cities_keys_not_null`.
+  blocking), `cities_keys_not_null` and `temperatures_date_city_is_a_key`.
 - **A write guard before the write.** `guard_row_count` fails the step when an
   output is empty or more than half smaller than the last run, so the
-  previous file stays in place. Checks run after the write; guards before.
-- **Cadence as a tag.** Assets that refresh daily carry `tags={"cadence": "daily"}`;
-  one job selects `AssetSelection.tag("cadence", "daily")` and one schedule runs it.
+  previous file stays in place. Landing and clean assets call it. Checks run
+  after the write; guards before. The last row count comes from the Dagster
+  instance (for a partition, from that partition's last run); with no history
+  there it logs `no earlier row count in this Dagster instance, shrink check
+  skipped` and only refuses an empty result.
+- **Cadence as a tag.** Unpartitioned assets that refresh daily carry
+  `tags={"cadence": "daily"}`; one job selects `AssetSelection.tag("cadence", "daily")`
+  and one schedule runs it. The daily-partitioned assets have their own job.
+- **Conventions as tests.** `tests/test_conventions.py` fails when an asset is
+  outside the `landing`/`clean`/`serving` groups (a misspelled key in `deps=`
+  silently creates an external asset in group `default`), has no description,
+  is a clean table without a check whose name contains `key`, or when the
+  default `io_manager` is not the Parquet one (without it Dagster pickles
+  outputs into the instance's storage). `dg check defs` passes in all of
+  these cases.
 - **Seeds for offline runs.** Every input is a CSV in the repository, so
   tests and first runs need no network.
 
@@ -97,13 +122,15 @@ per partition for partitioned assets).
    `COLUMNS` dict (type and description per column), an `@asset` whose
    parameter is named after the landing asset (Dagster loads it through the IO
    manager), `guard_row_count(context, frame)` before returning, and an
-   `@asset_check` on the key.
+   `@asset_check` on the key with `key` in its name. Data that arrives a day
+   at a time: copy the two `temperatures.py` modules instead.
 3. **Serving.** For SQL, copy `defs/serving/capital_cities.py` and its `.sql`;
    list the upstream assets in `deps=` and make a view per input. For Polars,
    take the inputs as parameters, as `cities_by_continent.py` does.
 4. **Run it.** `make check-defs`, then
    `uv run dg launch --assets <name>_landing,<name>` and look at the files under
-   `data/warehouse/`. Add a test in `tests/`.
+   `data/warehouse/`. Add a test in `tests/`; `make test` also runs the
+   convention tests over the new assets.
 
 ## Recipes
 
@@ -116,21 +143,53 @@ def my_check(countries: pl.DataFrame) -> dg.AssetCheckResult:
 ```
 
 A parameter named after the asset is loaded through the IO manager.
-`blocking=True` skips downstream assets in the same run when the check fails.
+`blocking=True` skips downstream assets in the same run when the check fails,
+and the run fails. A check runs after its asset, so the checked asset's file
+has already been replaced: with a duplicate `iso3` in the seed,
+`countries.parquet` is written with the duplicate and `capital_cities` keeps
+its previous file. To stop a bad result from being written at all, raise in
+the asset before it returns, as `guard_row_count` does. A failed non-blocking
+check is recorded, and the run (and `dg launch`) still succeeds.
 
 **A schedule.** Add `tags={"cadence": "daily"}` to the asset; the
 `daily_refresh` job picks it up. For another cadence, add a second
 `define_asset_job` + `ScheduleDefinition` pair in `defs/automation.py`
 selecting `AssetSelection.tag("cadence", "weekly")`. Schedules ship STOPPED;
-start them in the UI. `cities_by_continent` has no cadence tag: a partitioned
-asset in this unpartitioned job loads, then fails when the run starts because
-the run has no partition key.
+start them in the UI. `cities_by_continent` and the temperatures assets have
+no cadence tag: a partitioned asset in this unpartitioned job loads, then
+fails when the run starts because the run has no partition key.
 
 **A partition.** Pass `partitions_def=` to the asset
 (`dg.StaticPartitionsDefinition([...])`, `dg.DailyPartitionsDefinition(start_date="2024-01-01")`,
 `dg.MonthlyPartitionsDefinition(...)`), read `context.partition_key` inside,
 and launch one key: `uv run dg launch --assets cities_by_continent --partition europe`.
 The IO manager already writes one file per partition.
+
+**Time partitions, a partitioned schedule and a backfill.**
+`defs/landing/temperatures.py` defines
+`DAYS = dg.DailyPartitionsDefinition(start_date="2026-12-01", end_date="2026-12-08")`
+(the seed's seven days; `end_date` is exclusive, drop it for a live source).
+`temperatures_landing` keeps the seed rows of `context.partition_key`;
+`temperatures` uses the same `DAYS`, so each day reads the same day upstream.
+Its key check also takes `partitions_def=DAYS`; without it, a check on a
+partitioned asset loads every partition. In `defs/automation.py`,
+`temperatures_daily` is a job over both assets and
+`dg.build_schedule_from_partitioned_job(temperatures_job, hour_of_day=7, ...)`
+requests the latest complete day (yesterday) at 07:00 UTC, with the day as
+`run_key`, so each day runs once (STOPPED). To fill in past days:
+
+```bash
+make backfill                                   # one run per day, every day of DAYS
+make backfill DAYS="2026-12-03 2026-12-04"      # some days
+uv run dg launch --job temperatures_daily --partition 2026-12-03   # one day
+```
+
+In the UI (`make dev`), the asset page's Materialize button can pick a date
+range; that launches a Dagster backfill, one run per day, run by the daemon
+`dg dev` starts. `dg launch --partition-range a...b` does not work here: it
+requires every selected asset to have `backfill_policy=dg.BackfillPolicy.single_run()`
+(one run for the whole range), and then the asset, the IO manager and the
+guard would have to handle several days at once.
 
 **A resource (an API client, a database).** Add a `dg.ConfigurableResource`
 in `src/starter/resources.py`, register it in `defs/resources.py`, and take it
@@ -164,7 +223,7 @@ several runs hit one rate-limited API.
 
 `docs/guide/index.html` is a longer, chapter-by-chapter guide to the Dagster
 concepts used here (AssetSpec, code locations, resources, IO managers,
-partitions, checks, jobs, schedules, sensors, pools), with the code taken from
+partitions and backfills, checks, jobs, schedules, sensors, pools), with the code taken from
 this repository. Open it from disk in a browser.
 
 ## Licence

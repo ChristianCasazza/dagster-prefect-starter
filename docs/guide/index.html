@@ -27,7 +27,7 @@
     <a href="#locations">3 Code location</a>
     <a href="#resources">4 Resources</a>
     <a href="#io">5 IO managers</a>
-    <a href="#partitions">6 Partitions</a>
+    <a href="#partitions">6 Partitions, backfills</a>
     <a href="#checks">7 Checks and guards</a>
     <a href="#jobs">8 Jobs</a>
     <a href="#schedules">9 Schedules</a>
@@ -105,11 +105,13 @@
       <tbody>
         <tr><td><code>src/starter/definitions.py</code></td><td><code>@dg.definitions</code> + <code>load_from_defs_folder</code></td><td>The code location</td></tr>
         <tr><td><code>defs/landing/seeds.py</code></td><td>Seed CSVs copied in as text</td><td>A <code>@multi_asset</code> with specs from one template</td></tr>
-        <tr><td><code>defs/clean/</code></td><td>One module per dataset: contract, asset, check</td><td><code>@asset</code> + <code>@asset_check</code></td></tr>
+        <tr><td><code>defs/landing/temperatures.py</code></td><td>One day of a seed CSV per run</td><td><code>@asset</code> with <code>DailyPartitionsDefinition</code></td></tr>
+        <tr><td><code>defs/clean/</code></td><td>One module per dataset: contract, asset, check</td><td><code>@asset</code> + <code>@asset_check</code> (daily-partitioned for temperatures)</td></tr>
         <tr><td><code>defs/serving/</code></td><td>A DuckDB SQL table; a partitioned table</td><td><code>@asset</code> with <code>deps</code>; <code>partitions_def</code></td></tr>
-        <tr><td><code>defs/automation.py</code></td><td>Job by tag, schedule, automation sensor</td><td>Triggers</td></tr>
+        <tr><td><code>defs/automation.py</code></td><td>Job by tag and its schedule, a partitioned job and its schedule, an automation sensor</td><td>Triggers</td></tr>
         <tr><td><code>defs/resources.py</code></td><td>Registers <code>storage</code> and <code>io_manager</code></td><td>Resources</td></tr>
         <tr><td><code>src/starter/resources.py</code>, <code>io_manager.py</code>, <code>guards.py</code></td><td>Plain Python the assets import</td><td>Not scanned</td></tr>
+        <tr><td><code>tests/test_conventions.py</code></td><td>Layer groups, descriptions, key checks, the Parquet <code>io_manager</code></td><td>Tests on the loaded <code>Definitions</code></td></tr>
       </tbody>
     </table></div>
     <p class="verdict">Read the chapters in order the first time; each leans on the one before. Every excerpt is from this repository unless it is marked as an illustration.</p>
@@ -129,12 +131,12 @@
         <tbody>
           <tr><td><code>key</code></td><td>The unique name: graph node, selection, launch target. A string or a path.</td><td><code>countries_landing</code>, <code>countries</code>, <code>capital_cities</code>.</td></tr>
           <tr><td><code>deps</code></td><td>Upstream keys. Draws edges and orders runs; loads nothing.</td><td><code>capital_cities</code> depends on <code>countries</code> and <code>cities</code> and reads their files itself.</td></tr>
-          <tr><td><code>description</code></td><td>Shown in the UI.</td><td>Every asset has one.</td></tr>
+          <tr><td><code>description</code></td><td>Shown in the UI.</td><td>Every asset has one; <code>tests/test_conventions.py</code> checks it.</td></tr>
           <tr><td><code>metadata</code></td><td>Static facts. Dagster reads some keys: <code>dagster/column_schema</code>, <code>dagster/io_manager_key</code>.</td><td>The column contract of each clean table; <code>source</code> on landing specs; the SQL on <code>capital_cities</code>.</td></tr>
           <tr><td><code>tags</code></td><td>String labels for filtering and selection.</td><td><code>cadence=daily</code>, which the job selects on.</td></tr>
           <tr><td><code>kinds</code></td><td>Technology badges in the UI.</td><td><code>csv</code>, <code>polars</code>, <code>parquet</code>, <code>duckdb</code>, <code>sql</code>.</td></tr>
-          <tr><td><code>group_name</code></td><td>UI and selection grouping; unset means <code>default</code>.</td><td>The layer: <code>landing</code>, <code>clean</code>, <code>serving</code>.</td></tr>
-          <tr><td><code>partitions_def</code></td><td>The set of slices.</td><td><code>cities_by_continent</code>.</td></tr>
+          <tr><td><code>group_name</code></td><td>UI and selection grouping; unset means <code>default</code>.</td><td>The layer: <code>landing</code>, <code>clean</code>, <code>serving</code>. A test fails on any other group.</td></tr>
+          <tr><td><code>partitions_def</code></td><td>The set of slices.</td><td><code>cities_by_continent</code> (continents); <code>temperatures_landing</code> and <code>temperatures</code> (days).</td></tr>
           <tr><td><code>automation_condition</code></td><td>When the asset should run, evaluated by an automation sensor.</td><td><code>eager()</code> on <code>capital_cities</code>.</td></tr>
           <tr><td><code>owners</code>, <code>code_version</code>, <code>skippable</code>, <code>freshness_policy</code></td><td>People or teams; a version for staleness; may be left out of a run; how old data may get.</td><td>Not used.</td></tr>
         </tbody>
@@ -223,9 +225,13 @@
       <figure class="code"><figcaption><span>defs/landing/seeds.py: one step, two assets</span></figcaption>
 <pre>@dg.multi_asset(specs=_landing_specs(), can_subset=True)
 def seed_landing(context: dg.AssetExecutionContext, storage: LocalStorage):
+    <span class="c"># can_subset=True: a run may select one landing table; produce only those.</span>
     for key in context.selected_asset_keys:
         name = key.to_user_string()
-        yield dg.Output(storage.read_seed(SEEDS[name][0]), output_name=name)</pre></figure>
+        frame = storage.read_seed(SEEDS[name][0])
+        guard_row_count(context, frame, key=key)  <span class="c"># several keys here, so name the one</span>
+        yield dg.Output(frame, output_name=name)</pre>
+        <ol class="notes"><li>Each table passes the write guard (chapter 7) before it is yielded, so a seed that shrank keeps the old landing file.</li></ol></figure>
       <figure class="code"><figcaption><span>defs/serving/capital_cities.py: deps, and the asset does its own reading</span></figcaption>
 <pre>@dg.asset(
     group_name="serving",
@@ -256,7 +262,7 @@ defs.resolve_asset_graph().get(dg.AssetKey("crm_accounts")).is_materializable  <
       <h4>Add one</h4>
       <ul><li>One output: <code>@dg.asset</code> in a module under <code>defs/</code>.</li><li>Several outputs from one computation: <code>@dg.multi_asset(specs=[...])</code>.</li><li>Inputs: a parameter named after the upstream asset (loaded), or <code>deps=[...]</code> (ordered, not loaded).</li></ul>
       <h4>Common mistakes</h4>
-      <ul><li>Importing an asset object from one <code>defs/</code> module into another: the scan registers it twice. Refer to it by key.</li><li>A <code>MaterializeResult(asset_key=...)</code> or <code>Output(output_name=...)</code> naming a key not in <code>specs</code>.</li><li>Ignoring <code>selected_asset_keys</code> with <code>can_subset=True</code>: yielding an unselected output fails the step.</li></ul>
+      <ul><li>A misspelled key in <code>deps=[...]</code>: the load and the run succeed, with a stray external asset (say <code>countrys</code>) in group <code>default</code>. <code>tests/test_conventions.py</code> fails on it: <code>assert {'countrys': 'default'} == {}</code>.</li><li>Importing an asset object from one <code>defs/</code> module into another: the scan registers it twice. Refer to it by key.</li><li>A <code>MaterializeResult(asset_key=...)</code> or <code>Output(output_name=...)</code> naming a key not in <code>specs</code>.</li><li>Ignoring <code>selected_asset_keys</code> with <code>can_subset=True</code>: yielding an unselected output fails the step.</li></ul>
       <h4>Files</h4>
       <ul><li><code>defs/landing/seeds.py</code></li><li><code>defs/clean/countries.py</code></li><li><code>defs/serving/capital_cities.py</code></li></ul>
     </aside>
@@ -391,7 +397,7 @@ def resources() -&gt; dg.Definitions:
       <h4>Add one</h4>
       <ul><li>A second manager (say, for JSON): another class, registered under a new key, chosen per asset with <code>io_manager_key=</code>.</li><li>Ready-made ones exist as separate packages (for example <code>dagster-duckdb</code>, <code>dagster-polars</code>); this one is written out so the concept is visible.</li></ul>
       <h4>Common mistakes</h4>
-      <ul><li>Returning a value from an asset when no IO manager is configured: Dagster's default pickles it into the instance's storage, where nothing else can read it.</li><li>Building a path to another asset's file inside an asset: ask <code>LocalStorage</code> for it.</li></ul>
+      <ul><li>Dropping the <code>io_manager</code> resource: nothing fails, and Dagster's default pickles every output into the instance's storage, where nothing else can read it. <code>tests/test_conventions.py</code> asserts the default is the Parquet one.</li><li>Building a path to another asset's file inside an asset: ask <code>LocalStorage</code> for it.</li></ul>
       <h4>Files</h4>
       <ul><li><code>src/starter/io_manager.py</code></li></ul>
     </aside>
@@ -402,12 +408,13 @@ def resources() -&gt; dg.Definitions:
 <section class="ch band" id="partitions">
   <div class="wrap">
     <div class="main">
-      <h2><span class="num">6</span>Partitions: slices of one asset</h2>
+      <h2><span class="num">6</span>Partitions and backfills: slices of one asset</h2>
       <p class="lede">A partitioned asset is materialized and tracked one slice at a time: a day, a year, a continent.</p>
       <div class="split">
         <div class="card"><h3>In Dagster</h3><p><code>StaticPartitionsDefinition</code> for a fixed list of keys; <code>DailyPartitionsDefinition</code>, <code>MonthlyPartitionsDefinition</code> and <code>TimeWindowPartitionsDefinition</code> for time. A run targets one key or a range. A <code>PartitionMapping</code> says which upstream slices a downstream slice reads. One job carries one partitions definition.</p></div>
-        <div class="card"><h3>In the starter</h3><p><code>cities_by_continent</code> has one partition per continent. Its inputs are unpartitioned, so each partition reads the whole <code>countries</code> and <code>cities</code> tables and keeps its continent.</p></div>
+        <div class="card"><h3>In the starter</h3><p><code>cities_by_continent</code> has one partition per continent. Its inputs are unpartitioned, so each partition reads the whole <code>countries</code> and <code>cities</code> tables and keeps its continent. <code>temperatures_landing</code> and <code>temperatures</code> have one partition per day.</p></div>
       </div>
+      <h3>Static partitions</h3>
       <figure class="code"><figcaption><span>defs/serving/cities_by_continent.py</span></figcaption>
 <pre>CONTINENTS = dg.StaticPartitionsDefinition(
     ["africa", "asia", "europe", "north_america", "oceania", "south_america"]
@@ -432,14 +439,62 @@ def cities_by_continent(
       <figure class="code"><figcaption><span>Run one partition, then all of them</span></figcaption>
 <pre>uv run dg launch --assets cities_by_continent --partition europe
 make materialize    <span class="c"># loops over every key</span></pre></figure>
+      <h3>Time partitions: one day per run</h3>
+      <p>A source that publishes a day at a time maps onto daily partitions. The seed holds seven days of illustrative readings, so <code>end_date</code> (exclusive) stops the partitions there; without it, a new partition appears every day.</p>
+      <figure class="code"><figcaption><span>defs/landing/temperatures.py</span></figcaption>
+<pre>DAYS = dg.DailyPartitionsDefinition(start_date="2026-12-01", end_date="2026-12-08")
+
+
+@dg.asset(
+    group_name="landing",
+    kinds={"csv", "polars"},
+    partitions_def=DAYS,
+    description="One day of seeds/temperatures.csv as written.",
+    metadata={"source": "seeds/temperatures.csv"},
+)
+def temperatures_landing(context: dg.AssetExecutionContext, storage: LocalStorage) -&gt; pl.DataFrame:
+    day = storage.read_seed("temperatures.csv").filter(pl.col("date") == context.partition_key)
+    guard_row_count(context, day)  <span class="c"># compares with this day's previous run</span>
+    return day</pre></figure>
+      <figure class="code"><figcaption><span>defs/clean/temperatures.py</span></figcaption>
+<pre>@dg.asset(
+    group_name="clean",
+    kinds={"polars", "parquet"},
+    partitions_def=DAYS,
+    ...
+)
+def temperatures(
+    context: dg.AssetExecutionContext, temperatures_landing: pl.DataFrame
+) -&gt; pl.DataFrame:
+    ...
+
+
+<span class="c"># partitions_def=DAYS: the check reads the run's day. Without it, a check on</span>
+<span class="c"># a partitioned asset loads every partition, including days not built yet.</span>
+@dg.asset_check(
+    asset=temperatures,
+    partitions_def=DAYS,
+    blocking=True,
+    description="(date, city) is a unique key.",
+)
+def temperatures_date_city_is_a_key(temperatures: pl.DataFrame) -&gt; dg.AssetCheckResult:</pre>
+        <ol class="notes"><li>Both assets use the same <code>DAYS</code> (the clean module imports the constant), so partition <code>2026-12-03</code> of <code>temperatures</code> reads partition <code>2026-12-03</code> of the landing table: Dagster's default mapping between equal partitions definitions.</li><li>The IO manager writes <code>temperatures/2026-12-03.parquet</code>, and the write guard compares a day with that day's previous run, not with another day.</li></ol>
+      </figure>
+      <h3>Backfills</h3>
+      <p>A backfill materializes many partitions, here one run per day. The job and schedule for these assets are in chapters 8 and 9.</p>
+      <figure class="code"><figcaption><span>Fill in past days</span></figcaption>
+<pre>make backfill                                   <span class="c"># every day of DAYS, one dg launch per day</span>
+make backfill DAYS="2026-12-03 2026-12-04"      <span class="c"># some days</span>
+uv run dg launch --job temperatures_daily --partition 2026-12-03</pre></figure>
+      <ol class="notes"><li>In the UI, the asset page's Materialize button can select a date range: that creates a Dagster backfill, one run per day, launched by the daemon that <code>dg dev</code> starts.</li><li><code>dg launch --partition-range 2026-12-01...2026-12-03</code> fails for these assets: the CLI requires <code>backfill_policy=dg.BackfillPolicy.single_run()</code> on every selected asset, so the whole range runs as one run. Then the asset, the IO manager and the guard each receive several days at once; the starter keeps one day per run.</li></ol>
     </div>
     <aside>
       <h4>Add one</h4>
-      <ul><li>Pick the grain the source publishes in.</li><li><code>partitions_def=</code> on the asset; read <code>context.partition_key</code>.</li><li>The IO manager already writes one file per key.</li></ul>
+      <ul><li>Pick the grain the source publishes in.</li><li><code>partitions_def=</code> on the asset; read <code>context.partition_key</code>.</li><li>The IO manager already writes one file per key.</li><li>A check on a partitioned asset: the same <code>partitions_def=</code>.</li></ul>
       <h4>Common mistakes</h4>
-      <ul><li>Putting partitioned and unpartitioned assets in one job: Dagster refuses. That is why <code>cities_by_continent</code> has no <code>cadence</code> tag.</li><li><code>dg launch --assets '*'</code> once any asset is partitioned: launch groups or jobs separately.</li><li>Partition keys with characters that do not fit a file name or a tag: keep them lower-case with underscores.</li></ul>
+      <ul><li>Putting partitioned and unpartitioned assets in one job: Dagster refuses. That is why <code>cities_by_continent</code> and the temperatures assets have no <code>cadence</code> tag.</li><li>A check without <code>partitions_def</code> on a partitioned asset: it loads every partition, and fails on the first day not yet built.</li><li><code>dg launch --assets '*'</code> once any asset is partitioned: launch groups or jobs separately.</li><li>Partition keys with characters that do not fit a file name or a tag: keep them lower-case with underscores.</li></ul>
       <h4>Files</h4>
-      <ul><li><code>defs/serving/cities_by_continent.py</code></li><li><code>Makefile</code> (<code>materialize</code>)</li></ul>
+      <ul><li><code>defs/serving/cities_by_continent.py</code></li><li><code>defs/landing/temperatures.py</code></li><li><code>defs/clean/temperatures.py</code></li><li><code>Makefile</code> (<code>materialize</code>, <code>backfill</code>)</li></ul>
     </aside>
   </div>
 </section>
@@ -452,8 +507,9 @@ make materialize    <span class="c"># loops over every key</span></pre></figure>
       <p class="lede">An asset check is a recorded test of an asset's data, run after it is written. A guard is an assertion inside the asset, run before it returns. Use both, for different things.</p>
       <div class="split">
         <div class="card"><h3>Guards, before the write</h3><p>A property of the output the asset just computed that must hold for it to be stored at all: not empty, not suddenly half the size. A failure raises, the step fails, and the previous file stays in place.</p></div>
-        <div class="card"><h3>Checks, after the write</h3><p>Rules about the data (a key is unique, a column is never null) recorded in the UI with metadata. <code>blocking=True</code> skips downstream assets in the same run when the check fails.</p></div>
+        <div class="card"><h3>Checks, after the write</h3><p>Rules about the data (a key is unique, a column is never null) recorded in the UI with metadata. <code>blocking=True</code> skips downstream assets in the same run when the check fails, and fails the run.</p></div>
       </div>
+      <p><b>A blocking check does not protect the checked asset's own file.</b> The check runs after the IO manager has stored the output. Add a duplicate <code>iso3</code> to <code>seeds/countries.csv</code> and run <code>daily_refresh</code>: <code>countries.parquet</code> is rewritten with 15 rows, duplicate included; <code>countries_iso3_is_a_key</code> fails; <code>capital_cities</code> is skipped and keeps its previous file; the run fails and <code>dg launch</code> exits 1. This is how Dagster works, not a bug. What must never be written belongs in a guard, before the return.</p>
       <figure class="code"><figcaption><span>defs/clean/countries.py</span></figcaption>
 <pre>@dg.asset_check(asset=countries, blocking=True, description="iso3 is unique and never null.")
 def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
@@ -467,23 +523,38 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
       </figure>
       <figure class="code"><figcaption><span>src/starter/guards.py</span></figcaption>
 <pre>def guard_row_count(
-    context: dg.AssetExecutionContext, frame: pl.DataFrame, max_shrink: float = 0.5
+    context: dg.AssetExecutionContext,
+    frame: pl.DataFrame,
+    max_shrink: float = 0.5,
+    *,
+    key: dg.AssetKey | None = None,  <span class="c"># required in a multi_asset, which has several keys</span>
 ) -&gt; None:
+    key = key or context.asset_key
+    partition = context.partition_key if context.has_partition_key else None
+    name = key.to_user_string() + (f" [{partition}]" if partition else "")
     if frame.is_empty():
-        raise dg.Failure(f"{context.asset_key.to_user_string()}: refusing to write 0 rows")
-    event = context.instance.get_latest_materialization_event(context.asset_key)
-    previous = event.asset_materialization.metadata.get("dagster/row_count") if event else None
-    if previous is not None and frame.height &lt; previous.value * (1 - max_shrink):
+        raise dg.Failure(f"{name}: refusing to write 0 rows")
+    last = context.instance.fetch_materializations(
+        dg.AssetRecordsFilter(asset_key=key, asset_partitions=[partition] if partition else None),
+        limit=1,
+    ).records
+    previous = last[0].asset_materialization.metadata.get("dagster/row_count") if last else None
+    if previous is None:
+        context.log.warning(
+            f"{name}: no earlier row count in this Dagster instance, shrink check skipped "
+            "(a first run, or DAGSTER_HOME is not set and the instance is temporary)"
+        )
+    elif frame.height &lt; previous.value * (1 - max_shrink):
         raise dg.Failure(...)</pre>
-        <ol class="notes"><li>The previous row count comes from the instance: the IO manager recorded it as metadata on the last materialization.</li><li><code>tests/test_starter.py</code> runs <code>countries</code> twice and cuts the seed from 14 rows to 2 in between; the second run fails with "down from 14".</li></ol>
+        <ol class="notes"><li>The previous row count comes from the instance: the IO manager recorded it as metadata on the last materialization. For a partitioned asset the filter asks for the same partition, so a small day is not compared with a large one.</li><li><b>The guard is only as good as the instance's history.</b> Without <code>DAGSTER_HOME</code>, each CLI command runs on a temporary instance that starts empty, so a shrink goes through with the warning above. <code>make install</code> writes an absolute <code>DAGSTER_HOME</code> into <code>.env</code>, which Dagster's CLI reads from the current directory.</li><li><code>tests/test_starter.py</code> cuts <code>countries.csv</code> from 14 rows to 2 between two runs: the landing step fails with "countries_landing: 2 rows, down from 14" and the landing file keeps its 14 rows. Another test checks that a day is compared with the same day.</li></ol>
       </figure>
       <p>Checks can also ride on the asset itself: <code>check_specs=[dg.AssetCheckSpec("has_rows", asset="summary")]</code> on the decorator, with results returned in <code>MaterializeResult(check_results=[dg.AssetCheckResult(passed=...)])</code>.</p>
     </div>
     <aside>
       <h4>Add one</h4>
-      <ul><li>An <code>@dg.asset_check(asset=...)</code> in the dataset's module.</li><li>Call <code>guard_row_count</code> before returning from every clean asset.</li><li>Verify the rule against real data first: a check that is red forever teaches people to ignore checks.</li></ul>
+      <ul><li>An <code>@dg.asset_check(asset=...)</code> in the dataset's module; a key check has <code>key</code> in its name (a convention test requires one per clean table).</li><li>Call <code>guard_row_count</code> before returning from every landing and clean asset.</li><li>Verify the rule against real data first: a check that is red forever teaches people to ignore checks.</li></ul>
       <h4>Common mistakes</h4>
-      <ul><li>Expecting a failed non-blocking check to fail the run: <code>dg launch</code> exits 0.</li><li>Writing a check for what should stop the write: by the time a check runs, the file is already replaced.</li><li>Making every check blocking: duplicates in a source are often worth publishing and flagging.</li></ul>
+      <ul><li>Expecting a failed non-blocking check to fail the run: <code>dg launch</code> exits 0.</li><li>Writing a check for what should stop the write: by the time a check runs, the file is already replaced, blocking or not.</li><li>Trusting the guard on a temporary instance: look for the "no earlier row count" warning.</li><li>Making every check blocking: duplicates in a source are often worth publishing and flagging.</li></ul>
       <h4>Files</h4>
       <ul><li><code>defs/clean/countries.py</code></li><li><code>defs/clean/cities.py</code></li><li><code>src/starter/guards.py</code></li></ul>
     </aside>
@@ -498,18 +569,27 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
       <p class="lede">A job is a selection that runs as one run, ordered by the graph; its executor decides how the steps execute.</p>
       <div class="split">
         <div class="card"><h3>In Dagster</h3><p><code>define_asset_job(name, selection=AssetSelection...)</code>. Selections compose: <code>AssetSelection.assets(...)</code>, <code>.groups(...)</code>, <code>.tag(key, value)</code>, <code>&amp;</code>, <code>|</code>, <code>.downstream()</code>. The default executor runs each step in its own process; <code>in_process_executor</code> runs them serially in one.</p></div>
-        <div class="card"><h3>In the starter</h3><p>One job selects by tag: every asset with <code>cadence=daily</code>. A new daily asset joins the job by carrying the tag; the job is never edited. The checks of the selected assets run in the same run.</p></div>
+        <div class="card"><h3>In the starter</h3><p><code>daily_refresh</code> selects by tag: every asset with <code>cadence=daily</code>. A new daily asset joins the job by carrying the tag; the job is never edited. <code>temperatures_daily</code> selects the two daily-partitioned assets by key, so every run of it targets one day. The checks of the selected assets run in the same run.</p></div>
       </div>
       <figure class="code"><figcaption><span>defs/automation.py</span></figcaption>
 <pre>daily_job = dg.define_asset_job(
     "daily_refresh",
     selection=dg.AssetSelection.tag("cadence", "daily"),
     description="Every asset tagged cadence=daily, in dependency order, with its checks.",
+)
+...
+<span class="c"># A partitioned job: every run targets one day. Its assets share one</span>
+<span class="c"># partitions definition (a job holds only one), so they are listed by key</span>
+<span class="c"># rather than joining the unpartitioned daily_refresh by tag.</span>
+temperatures_job = dg.define_asset_job(
+    "temperatures_daily",
+    selection=dg.AssetSelection.assets("temperatures_landing", "temperatures"),
+    description="One day of temperatures, landing then clean, with the key check.",
 )</pre></figure>
     </div>
     <aside>
       <h4>Add one</h4>
-      <ul><li>A module-level <code>define_asset_job</code> under <code>defs/</code>.</li><li>Run it: <code>uv run dg launch --job daily_refresh</code>.</li></ul>
+      <ul><li>A module-level <code>define_asset_job</code> under <code>defs/</code>.</li><li>Run it: <code>uv run dg launch --job daily_refresh</code>; a partitioned job takes <code>--partition 2026-12-03</code>.</li></ul>
       <h4>Common mistakes</h4>
       <ul><li>Selecting assets with different partitions definitions in one job.</li><li>Jobs built in a loop without module-level names: the scan cannot see them.</li><li>Two jobs on schedules that include the same assets: they run twice.</li></ul>
       <h4>Files</h4>
@@ -526,7 +606,7 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
       <p class="lede">A schedule is a cron that requests runs of a job. The starter's ships STOPPED; start it in the UI once a manual run looks right.</p>
       <div class="split">
         <div class="card"><h3>In Dagster</h3><p><code>ScheduleDefinition(job=, cron_schedule=, execution_timezone=, default_status=)</code> for a fixed request; <code>@dg.schedule</code> on a function returning <code>RunRequest</code>s or a <code>SkipReason</code> when it must decide (which partition, whether to run). <code>run_key</code> deduplicates.</p></div>
-        <div class="card"><h3>In the starter</h3><p>One schedule, daily at 06:00 UTC, for the tag-selected job. The daemon that <code>dg dev</code> starts evaluates it while it is running.</p></div>
+        <div class="card"><h3>In the starter</h3><p>Two schedules: daily at 06:00 UTC for the tag-selected job, and one built from the partitioned job that requests the latest complete day at 07:00 UTC. The daemon that <code>dg dev</code> starts evaluates them while it is running.</p></div>
       </div>
       <figure class="code"><figcaption><span>defs/automation.py</span></figcaption>
 <pre>daily_schedule = dg.ScheduleDefinition(
@@ -536,7 +616,17 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
     execution_timezone="UTC",
     default_status=dg.DefaultScheduleStatus.STOPPED,
 )</pre></figure>
-      <figure class="code"><figcaption><span>Illustration, checked against the installed dagster 1.13.31: a partitioned schedule</span></figcaption>
+      <figure class="code"><figcaption><span>defs/automation.py: a schedule for a partitioned job</span></figcaption>
+<pre><span class="c"># Built from the job's partitions: at 07:00 UTC it requests the latest</span>
+<span class="c"># complete day (yesterday), with the day as run_key so a day runs once.</span>
+temperatures_schedule = dg.build_schedule_from_partitioned_job(
+    temperatures_job,
+    name="temperatures_daily_schedule",
+    hour_of_day=7,
+    default_status=dg.DefaultScheduleStatus.STOPPED,
+)</pre>
+        <ol class="notes"><li>The cron comes from the partitions definition (daily, so <code>0 7 * * *</code> with <code>hour_of_day=7</code>). A tick on 5 December requests partition <code>2026-12-04</code>; <code>tests/test_starter.py</code> evaluates exactly that tick.</li><li>After the seed's last day the schedule keeps requesting <code>2026-12-07</code>, the latest partition; the daemon skips a request whose <code>run_key</code> already ran. Drop <code>end_date</code> for a live source.</li></ol></figure>
+      <figure class="code"><figcaption><span>Illustration, checked against the installed dagster 1.13.31: a schedule that picks its own partitions</span></figcaption>
 <pre>continents_job = dg.define_asset_job("continents", selection=["cities_by_continent"])
 
 @dg.schedule(cron_schedule="0 7 * * 1", job=continents_job,
@@ -548,7 +638,7 @@ def continents_weekly(context: dg.ScheduleEvaluationContext):
       <h4>Add one</h4>
       <ul><li>Daily: tag the asset <code>cadence=daily</code>; nothing else.</li><li>Another cadence: a job selecting <code>AssetSelection.tag("cadence", "weekly")</code> and a schedule for it.</li></ul>
       <h4>Common mistakes</h4>
-      <ul><li>Forgetting STOPPED is the default here: the schedule exists and nothing runs.</li><li>A schedule whose evaluation raises launches nothing, so no run appears. Look at its ticks in the UI.</li><li>Running <code>dg launch</code> without <code>DAGSTER_HOME</code>: the run goes to a throwaway instance the UI does not see.</li></ul>
+      <ul><li>Forgetting STOPPED is the default here: the schedule exists and nothing runs.</li><li>A schedule whose evaluation raises launches nothing, so no run appears. Look at its ticks in the UI.</li><li>Running <code>dg launch</code> without <code>DAGSTER_HOME</code> (outside the repository root, or before <code>make install</code> wrote it to <code>.env</code>): the run goes to a temporary instance the UI does not see, and the write guard has no history.</li></ul>
       <h4>Files</h4>
       <ul><li><code>defs/automation.py</code></li></ul>
     </aside>
@@ -623,8 +713,15 @@ uv run dagster instance concurrency get weather_api</pre></figure>
         <li><b>Schedule.</b> <code>tags={"cadence": "daily"}</code> on each asset that should refresh daily (chapters 8, 9).</li>
         <li><b>Load.</b> <code>make check-defs</code>.</li>
         <li><b>Run.</b> <code>uv run dg launch --assets &lt;name&gt;_landing,&lt;name&gt;</code>; open the files under <code>data/warehouse/</code> with <code>make query</code>.</li>
-        <li><b>Test.</b> A test in <code>tests/</code> that runs the new assets and asserts on their output; <code>make test</code>, <code>make lint</code>.</li>
+        <li><b>Test.</b> A test in <code>tests/</code> that runs the new assets and asserts on their output; <code>make test</code> (which also runs the convention tests), <code>make lint</code>.</li>
       </ol>
+      <figure class="code"><figcaption><span>tests/test_conventions.py: rules Dagster does not enforce</span></figcaption>
+<pre>def test_every_asset_is_in_a_layer(assets):
+    """A typo in deps=[...] shows up here as {'&lt;typo&gt;': 'default'}."""
+    assert {name: a.group_name for name, a in assets.items() if a.group_name not in LAYERS} == {}
+...
+def test_default_io_manager_writes_parquet(defs):
+    assert isinstance(defs.resources.get("io_manager"), ParquetIOManager)</pre></figure>
       <figure class="code"><figcaption><span>tests/test_starter.py: running assets in a test</span></figcaption>
 <pre>def test_daily_job_end_to_end(defs, data_root):
     job = defs.resolve_job_def("daily_refresh")
