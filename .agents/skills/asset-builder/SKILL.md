@@ -41,9 +41,7 @@ DataFrame, no typing yet:
 @dg.asset(
     group_name="landing", kinds={"api", "polars"}, tags={"cadence": "daily"}, description="..."
 )
-def stations_landing(
-    context: dg.AssetExecutionContext, weather_api: WeatherApi
-) -> pl.DataFrame:
+def stations_landing(context: dg.AssetExecutionContext, weather_api: WeatherApi) -> pl.DataFrame:
     frame = pl.DataFrame(weather_api.stations())
     guard_row_count(context, frame)
     return frame
