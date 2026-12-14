@@ -122,8 +122,9 @@ A parameter named after the asset is loaded through the IO manager.
 `daily_refresh` job picks it up. For another cadence, add a second
 `define_asset_job` + `ScheduleDefinition` pair in `defs/automation.py`
 selecting `AssetSelection.tag("cadence", "weekly")`. Schedules ship STOPPED;
-start them in the UI. A job may contain only assets with the same partitions,
-which is why `cities_by_continent` has no cadence tag.
+start them in the UI. `cities_by_continent` has no cadence tag: a partitioned
+asset in this unpartitioned job loads, then fails when the run starts because
+the run has no partition key.
 
 **A partition.** Pass `partitions_def=` to the asset
 (`dg.StaticPartitionsDefinition([...])`, `dg.DailyPartitionsDefinition(start_date="2024-01-01")`,
