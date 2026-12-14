@@ -26,3 +26,6 @@ data/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# The break-it lab's scratch copies
+practice/.work/

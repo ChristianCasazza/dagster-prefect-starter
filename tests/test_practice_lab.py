@@ -1,0 +1,60 @@
+"""The break-it lab (practice/): every scenario's edit still applies to the
+current tree, and a stale edit is refused loudly."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "practice"))
+import lab
+from scenarios import SCENARIOS, EditDoesNotApply, Scenario
+
+
+@pytest.fixture(scope="module")
+def pristine(tmp_path_factory) -> Path:
+    tree = tmp_path_factory.mktemp("pristine")
+    lab.copy_project(tree)
+    return tree
+
+
+def snapshot(tree: Path) -> dict[str, str]:
+    return {
+        str(p.relative_to(tree)): p.read_text()
+        for p in tree.rglob("*")
+        if p.is_file() and p.suffix in {".py", ".csv", ".sql", ".toml"}
+    }
+
+
+def test_copy_excludes_local_state(pristine):
+    assert (pristine / "src" / "starter" / "definitions.py").is_file()
+    for name in (".env", "data", ".venv", "practice", "tests/test_practice_lab.py"):
+        assert not (pristine / name).exists(), name
+
+
+@pytest.mark.parametrize("n", range(1, len(SCENARIOS) + 1))
+def test_every_scenario_still_applies(n, pristine, tmp_path):
+    scenario = SCENARIOS[n - 1]
+    tree = tmp_path / "copy"
+    tree.mkdir()
+    before = snapshot(pristine)
+    for name, text in before.items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(text)
+    lab.apply_edits(scenario, tree)  # raises EditDoesNotApply when stale
+    assert snapshot(tree) != before, "the edit changed nothing"
+    assert scenario.symptom.strip() and scenario.reproduce and scenario.solution.strip()
+    assert len(scenario.hints) >= 2
+
+
+def test_a_stale_edit_is_refused(pristine, tmp_path):
+    stale = Scenario(
+        "stale",
+        "s",
+        ["make check-defs"],
+        [("src/starter/definitions.py", "no such text", "x")],
+        [],
+        "",
+    )
+    with pytest.raises(EditDoesNotApply, match="found it 0 times"):
+        lab.apply_edits(stale, pristine)

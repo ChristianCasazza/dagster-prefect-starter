@@ -1,6 +1,6 @@
 .PHONY: help install home dev check-defs materialize backfill query test lint format clean-data \
 	deploy-env deploy-build deploy-up deploy-down deploy-clean deploy-ps deploy-logs deploy-psql \
-	deploy-run-daily deploy-run-day deploy-check
+	deploy-run-daily deploy-run-day deploy-check lab
 
 # Optional local settings (see .env.example); every variable set in .env is
 # exported to the commands below. Nothing in it is needed to run the starter.
@@ -40,7 +40,9 @@ help:
 	@echo "make deploy-check verify locations, daemons, runs, schedule/sensor ticks (CHECK_URL, CHECK_HOURS)"
 	@echo "make deploy-psql  psql in the postgres container"
 	@echo "make deploy-down  stop and remove the containers (volumes kept)"
-	@echo "make deploy-clean deploy-down and delete the stack's two volumes"
+	@echo "make deploy-clean remove the containers and delete the stack's two volumes"
+	@echo ""
+	@echo "make lab          the break-it lab (practice/README.md): make lab ARGS=\"start 1\""
 
 install:
 	uv sync
@@ -123,7 +125,7 @@ deploy-down: deploy-env
 	$(DC) down
 
 # Also deletes the run history (pgdata) and the Parquet outputs (data).
-deploy-clean: deploy-down
+deploy-clean: deploy-env
 	$(DC) down -v
 
 deploy-ps: deploy-env
@@ -149,3 +151,7 @@ deploy-run-daily: deploy-env
 deploy-run-day: deploy-env
 	$(DAGSTER_IN_STACK) job launch -w /opt/dagster/dagster_home/workspace.yaml -j temperatures_daily \
 		--tags '{"dagster/partition": "$(DAY)"}'
+
+# --- The break-it lab: practice/ -------------------------------------------
+lab:
+	uv run python practice/lab.py $(ARGS)
