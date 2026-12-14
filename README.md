@@ -24,6 +24,15 @@ make dev            # the Dagster UI on http://localhost:3000
 make test           # pytest
 ```
 
+Then, when you want to see a real deployment or practise debugging one:
+
+```bash
+make deploy-up      # the same project as four containers: Postgres, code server, webserver, daemon
+make deploy-check   # verify it: locations, daemons, runs, schedule and sensor ticks
+make deploy-clean   # remove the containers and their volumes
+make lab ARGS=list  # twelve broken copies of this project to diagnose (practice/)
+```
+
 Without `make`: `uv sync`, then `uv run dg check defs`, `uv run dg launch --job daily_refresh`,
 `uv run dg dev` and `uv run pytest`.
 
@@ -43,8 +52,8 @@ history to compare with and logs a warning saying so.
 ## What's inside
 
 ```
-pyproject.toml                    dependencies, ruff + pytest config; [tool.dg] names the code location
-Makefile                          install, dev, check-defs, materialize, backfill, query, test, lint
+pyproject.toml                    dependencies (+ a deploy group), ruff + pytest config; [tool.dg] names the code location
+Makefile                          install, dev, check-defs, materialize, backfill, query, test, lint, deploy-*, lab
 seeds/                            countries.csv, cities.csv, temperatures.csv: the offline input data
 src/starter/
   definitions.py                  the code location: @dg.definitions + load_from_defs_folder
@@ -64,6 +73,13 @@ src/starter/
     automation.py                 a job by tag + schedule, a partitioned job + schedule, a sensor
 tests/test_starter.py             loads the definitions and runs everything into a temp dir
 tests/test_conventions.py         project rules: layer groups, descriptions, key checks, io_manager
+tests/test_deploy_check.py        deploy/check.py on canned GraphQL answers
+tests/test_practice_lab.py        every lab scenario still applies to the current tree
+deploy/                           a real deployment: Dockerfile, compose.yaml, dagster.yaml, workspace.yaml,
+                                  check.py, break-it exercises (deploy/README.md)
+deploy/systemd/                   the same as three systemd services on one box
+deploy/kubernetes/                values for the official Dagster Helm chart
+practice/                         the break-it lab: lab.py, scenarios.py, README.md
 docs/guide/                       the Dagster development guide (open index.html in a browser)
 AGENTS.md, .agents/skills/        working rules and a skill for AI assistants
 ```
@@ -208,6 +224,30 @@ module scope under `defs/` is registered as an asset.
 rebuilds whenever `countries` or `cities` update. Do not also put the same
 assets on a schedule.
 
+## Deploying it
+
+`make dev` runs everything in one process tree. A deployment splits Dagster
+into a database, a code server, a webserver and a daemon. `deploy/` runs
+that layout with Docker Compose or podman-compose (`make deploy-up`, UI on
+`http://127.0.0.1:43117`), explains how a run moves through the
+containers, and lists six failures to cause and diagnose. `deploy/check.py`
+(`make deploy-check`) verifies any deployment, `make dev` included
+(`CHECK_URL=http://127.0.0.1:3000`): code locations, daemon heartbeats,
+failed runs and failed schedule or sensor ticks. `deploy/systemd/` and
+`deploy/kubernetes/` describe the same project as systemd services and on
+the official Helm chart. The image installs the `deploy` dependency group
+(`dagster-postgres`, `dagster-webserver`, `dagster-k8s`) from `uv.lock`.
+
+| Target | What it does |
+|---|---|
+| `make deploy-up` | build the image and (re)create the four containers |
+| `make deploy-ps` / `make deploy-logs SERVICE=daemon` | status, logs |
+| `make deploy-run-daily` / `make deploy-run-day DAY=2026-12-03` | submit runs to the stack |
+| `make deploy-check` | verify a deployment (`CHECK_URL`, `CHECK_HOURS`) |
+| `make deploy-psql` | psql in the Postgres container |
+| `make deploy-down` / `make deploy-clean` | remove the containers / and their volumes |
+| `make lab ARGS="start 3"` | the break-it lab (`practice/README.md`) |
+
 ## When you outgrow this
 
 When you find yourself copying the same landing/clean/check module for the
@@ -223,8 +263,9 @@ several runs hit one rate-limited API.
 
 `docs/guide/index.html` is a longer, chapter-by-chapter guide to the Dagster
 concepts used here (AssetSpec, code locations, resources, IO managers,
-partitions and backfills, checks, jobs, schedules, sensors, pools), with the code taken from
-this repository. Open it from disk in a browser.
+partitions and backfills, checks, jobs, schedules, sensors, pools, and from
+`make dev` to a deployment), with the code taken from this repository.
+Open it from disk in a browser.
 
 ## Licence
 

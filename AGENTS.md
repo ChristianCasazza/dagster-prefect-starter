@@ -22,6 +22,9 @@ the longer guide is `docs/guide/index.html`.
 | Tests | `make test` (`uv run pytest`) |
 | Lint | `make lint` (ruff check + ruff format --check) |
 | Look at outputs | `make query SQL="SELECT * FROM 'data/warehouse/countries.parquet'"` |
+| Container deployment | `make deploy-up`, `make deploy-ps`, `make deploy-logs SERVICE=...`, `make deploy-clean` |
+| Verify a deployment | `make deploy-check` (`CHECK_URL=http://127.0.0.1:3000` for `make dev`) |
+| Break-it lab | `make lab ARGS=list`, `make lab ARGS="start 3"` |
 
 Use `uv` (never pip or poetry). Run commands from the repository root: the
 Makefile sets `DATA_ROOT` and `DAGSTER_HOME` under `./data`, and Dagster's CLI
@@ -46,6 +49,12 @@ not use.
   `src/starter/defs/resources.py`.
 - Tests: `tests/`. Every new asset gets at least one assertion on its output;
   `tests/test_conventions.py` checks the rules below on every asset.
+- Deployment: `deploy/` (container stack, `check.py`), `deploy/systemd/`,
+  `deploy/kubernetes/`. These are outside `src/`; keep `src/` free of
+  deployment code. The instance config is `deploy/dagster.yaml`; the image
+  installs the `deploy` dependency group from `uv.lock`.
+- The break-it lab: `practice/`. A scenario is one `Scenario` in
+  `practice/scenarios.py`; its edits apply to a copy, never to the tree.
 
 ## Rules
 
@@ -82,6 +91,13 @@ not use.
 10. Before you report done: `make check-defs`, `make test`, `make lint`, and a
     real `dg launch` of what you added.
 11. Never commit `.env`, data files, tokens or credentials.
+12. Bump every Dagster pin together: `dagster`, `dagster-dg-cli`,
+    `dagster-webserver` (1.X.Y) and `dagster-postgres`, `dagster-k8s`
+    (0.X.Y) in `pyproject.toml`, and the chart `--version` in
+    `deploy/kubernetes/`. Then `make deploy-up` and `make deploy-check`.
+13. When you change something a lab scenario edits, `make test` fails in
+    `tests/test_practice_lab.py`: update the scenario's edit and its quoted
+    output in `practice/scenarios.py` (run it with `make lab`).
 
 ## Skills
 

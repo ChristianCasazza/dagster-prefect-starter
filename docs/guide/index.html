@@ -35,6 +35,7 @@
     <a href="#pools">11 Pools</a>
     <a href="#recipe">12 Add a pipeline</a>
     <a href="#outgrow">13 Outgrowing it</a>
+    <a href="#deploy">14 Deploying</a>
   </div>
 </nav>
 
@@ -750,12 +751,78 @@ def test_default_io_manager_writes_parquet(defs):
         <li><b>Many files, many readers.</b> A lakehouse catalog (DuckLake, Iceberg) or a database instead of loose Parquet files: change the IO manager and the serving step, not the assets.</li>
         <li><b>Several teams or dependency sets.</b> More than one code location in a <code>dg</code> workspace.</li>
         <li><b>A shared API quota.</b> Pools (chapter 11), with the limits kept in code and applied to each instance.</li>
-        <li><b>Scheduled production runs.</b> A persistent <code>DAGSTER_HOME</code> on a server running <code>dagster-webserver</code> and <code>dagster-daemon</code>, or Dagster's hosted offering.</li>
+        <li><b>Scheduled production runs.</b> A deployment: Postgres, a code server, <code>dagster-webserver</code> and <code>dagster-daemon</code> as separate processes (chapter 14), or Dagster's hosted offering.</li>
       </ul>
     </div>
     <aside>
       <h4>Common mistakes</h4>
       <ul><li>Building the factory first: you will abstract the wrong things.</li><li>Hiding the decorators: whoever debugs a run needs to see the spec.</li></ul>
+    </aside>
+  </div>
+</section>
+
+<!-- 14 DEPLOY -->
+<section class="ch band" id="deploy">
+  <div class="wrap">
+    <div class="main">
+      <h2><span class="num">14</span>From <code>make dev</code> to a real deployment</h2>
+      <p class="lede"><code>dg dev</code> starts a webserver, a daemon and a code server as child processes of one command, with SQLite in <code>DAGSTER_HOME</code>. A deployment runs the same parts separately, with a real database, so each can be restarted, scaled and debugged on its own. <code>deploy/</code> runs that layout in containers.</p>
+      <div class="split">
+        <div class="card"><h3>In Dagster</h3><p>Four parts: <b>storage</b> (runs, event logs, schedule state; Postgres in production), the <b>code server</b> (<code>dagster code-server start</code> or <code>dagster api grpc</code>: imports your code and serves it over gRPC), the <b>webserver</b> (UI and GraphQL) and the <b>daemon</b> (schedules, sensors, run queue, run monitoring). <code>dagster.yaml</code> configures the instance; <code>workspace.yaml</code> tells the webserver and daemon where the code servers are.</p></div>
+        <div class="card"><h3>In the starter</h3><p><code>make deploy-up</code> builds one image from <code>uv.lock</code> and starts four containers: <code>postgres</code>, <code>usercode</code>, <code>webserver</code>, <code>daemon</code>. The UI is on <code>127.0.0.1:43117</code>. <code>make deploy-check</code> verifies it. <code>deploy/systemd/</code> and <code>deploy/kubernetes/</code> describe the same parts as systemd services and on the official Helm chart.</p></div>
+      </div>
+      <figure class="code"><figcaption><span>deploy/workspace.yaml</span></figcaption>
+<pre>load_from:
+  - grpc_server:
+      host: usercode               # the compose service name
+      port: 4000
+      location_name: dagster_builder</pre></figure>
+      <figure class="code"><figcaption><span>deploy/dagster.yaml</span></figcaption>
+<pre>storage:
+  postgres:
+    postgres_db:
+      hostname: postgres          # the compose service name
+      port: 5432
+      db_name:
+        env: DAGSTER_POSTGRES_DB
+...
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 4
+
+run_launcher:
+  module: dagster.core.launcher
+  class: DefaultRunLauncher</pre>
+        <ol class="notes"><li>The webserver and daemon never import the project; a broken import shows as a location error, not a crashed UI.</li><li><code>DefaultRunLauncher</code> asks the code server to start each run as a subprocess, so runs execute in the <code>usercode</code> container. No container-engine socket is needed; the cost is that restarting the code server kills runs in progress.</li></ol>
+      </figure>
+      <h3>How a run moves</h3>
+      <ol class="steps">
+        <li><b>Submit.</b> The UI, <code>dagster job launch</code>, a schedule or a sensor writes the run to Postgres as QUEUED.</li>
+        <li><b>Dequeue.</b> The daemon's run coordinator takes it off the queue (at most <code>max_concurrent_runs</code> at once).</li>
+        <li><b>Launch.</b> The run launcher starts it: a subprocess of the code server here, a Kubernetes Job with the Helm chart.</li>
+        <li><b>Execute.</b> The run process executes the steps, writes Parquet to the shared volume and events to Postgres.</li>
+        <li><b>Watch.</b> The UI reads Postgres; the daemon's run monitoring fails runs that never start.</li>
+      </ol>
+      <div class="scroll"><table class="stack">
+        <thead><tr><th>Layout</th><th>Processes</th><th>Storage</th><th>Runs launched by</th><th>Choose it when</th></tr></thead>
+        <tbody>
+          <tr><td><code>make dev</code></td><td>one <code>dg dev</code> tree</td><td>SQLite</td><td>the code server <code>dg dev</code> started</td><td>developing</td></tr>
+          <tr><td><code>deploy/systemd/</code></td><td>3 services</td><td>Postgres on the box</td><td>the code-server unit</td><td>one machine, unattended schedules</td></tr>
+          <tr><td><code>deploy/</code> (containers)</td><td>4 containers</td><td>Postgres container</td><td>the <code>usercode</code> container</td><td>isolation, the same image everywhere</td></tr>
+          <tr><td><code>deploy/kubernetes/</code></td><td>Deployments + a Job per run</td><td>Postgres + a volume</td><td>the daemon, one Job per run</td><td>several locations, per-run resources</td></tr>
+        </tbody>
+      </table></div>
+      <p>After every release, run <code>make deploy-check</code>: it reports locations that failed to load, daemons without a recent heartbeat, failed runs, and failed schedule or sensor <b>ticks</b>. A schedule whose evaluation fails launches no run, so it never shows up among failed runs. <code>deploy/README.md</code> walks through six failures to cause on purpose; <code>practice/</code> has twelve more at the code level (<code>make lab ARGS=list</code>).</p>
+    </div>
+    <aside>
+      <h4>Run it</h4>
+      <ul><li><code>make deploy-up</code>, <code>make deploy-ps</code>, <code>make deploy-check</code></li><li><code>make deploy-run-daily</code>, <code>make deploy-run-day DAY=2026-12-03</code></li><li><code>make deploy-clean</code> to remove it</li></ul>
+      <h4>Common mistakes</h4>
+      <ul><li>Trusting "healthy": Dagster calls a daemon healthy for 30 minutes after its last heartbeat. Look at the heartbeat time.</li><li>Rebuilding the image and restarting the old container: the code did not change. Recreate it and check the image id.</li><li>Changing the Postgres password in the env file only: the database keeps the one it was created with.</li><li>Two daemons on one instance: every schedule evaluates twice.</li></ul>
+      <h4>Files</h4>
+      <ul><li><code>deploy/README.md</code></li><li><code>deploy/compose.yaml</code>, <code>deploy/dagster.yaml</code></li><li><code>deploy/check.py</code></li></ul>
     </aside>
   </div>
 </section>
