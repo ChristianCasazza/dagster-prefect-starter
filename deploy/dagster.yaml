@@ -1,0 +1,62 @@
+# The Dagster instance shared by the webserver, the daemon and every run.
+# Baked into the image at $DAGSTER_HOME/dagster.yaml (/opt/dagster/dagster_home).
+# Every key below was checked against the installed dagster 1.13.31 and
+# dagster-postgres 0.29.31 (see deploy/README.md, "How this was verified").
+
+# Runs, event logs (materializations, check results), schedule/sensor state
+# and daemon heartbeats all go to one Postgres database. The values come from
+# the container environment, set by compose.yaml from deploy/.env.
+storage:
+  postgres:
+    postgres_db:
+      hostname: postgres          # the compose service name
+      port: 5432
+      db_name:
+        env: DAGSTER_POSTGRES_DB
+      username:
+        env: DAGSTER_POSTGRES_USER
+      password:
+        env: DAGSTER_POSTGRES_PASSWORD
+
+# Runs submitted from the UI, the CLI, schedules and sensors go on a queue
+# in Postgres; the daemon takes them off and hands them to the run launcher.
+# (This is also the default; it is written out so you can see it.)
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 4
+
+# The default launcher: it asks the code server (over gRPC) to start the run
+# as a subprocess, so every run executes inside the user-code container,
+# with that container's Python environment and volumes. No container
+# engine socket is needed. See deploy/README.md for the alternatives.
+run_launcher:
+  module: dagster.core.launcher
+  class: DefaultRunLauncher
+
+# Schedules are evaluated by the daemon (the default, written out).
+scheduler:
+  module: dagster.core.scheduler
+  class: DagsterDaemonScheduler
+
+# stdout/stderr of each step. Runs write them in the user-code container;
+# the webserver reads them to show them in the UI, so both mount the same
+# volume (compose.yaml).
+compute_logs:
+  module: dagster.core.storage.local_compute_log_manager
+  class: LocalComputeLogManager
+  config:
+    base_dir: /opt/dagster/data/compute_logs
+
+# The daemon notices runs whose process died (for example when the user-code
+# container restarts) and marks them failed instead of leaving them STARTED.
+run_monitoring:
+  enabled: true
+  poll_interval_seconds: 30
+
+python_logs:
+  python_log_level: INFO
+
+telemetry:
+  enabled: false

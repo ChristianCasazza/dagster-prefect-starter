@@ -1,4 +1,6 @@
-.PHONY: help install home dev check-defs materialize backfill query test lint format clean-data
+.PHONY: help install home dev check-defs materialize backfill query test lint format clean-data \
+	deploy-env deploy-build deploy-up deploy-down deploy-clean deploy-ps deploy-logs deploy-psql \
+	deploy-run-daily deploy-run-day deploy-check
 
 # Optional local settings (see .env.example); every variable set in .env is
 # exported to the commands below. Nothing in it is needed to run the starter.
@@ -29,6 +31,16 @@ help:
 	@echo "make lint         ruff check + ruff format --check"
 	@echo "make format       ruff format + ruff check --fix"
 	@echo "make clean-data   delete $(DATA_ROOT) (outputs and run history), recreate an empty instance"
+	@echo ""
+	@echo "Deployment in containers (deploy/README.md), with $(or $(COMPOSE),no compose tool found):"
+	@echo "make deploy-up    build the image, start postgres, usercode, webserver, daemon"
+	@echo "                  UI on http://127.0.0.1:$(DEPLOY_UI_PORT)"
+	@echo "make deploy-ps    container status   make deploy-logs [SERVICE=daemon]"
+	@echo "make deploy-run-daily / deploy-run-day [DAY=2026-12-03]  submit runs to the stack"
+	@echo "make deploy-check verify locations, daemons, runs, schedule/sensor ticks (CHECK_URL, CHECK_HOURS)"
+	@echo "make deploy-psql  psql in the postgres container"
+	@echo "make deploy-down  stop and remove the containers (volumes kept)"
+	@echo "make deploy-clean deploy-down and delete the stack's two volumes"
 
 install:
 	uv sync
@@ -81,3 +93,59 @@ format:
 clean-data:
 	rm -rf $(DATA_ROOT)
 	@$(MAKE) --no-print-directory home
+
+# --- Deployment in containers: deploy/ -------------------------------------
+# Docker Compose if it is installed, else podman-compose. Override with
+# COMPOSE="docker compose" or COMPOSE=podman-compose. Everything runs from
+# deploy/, so deploy/.env is the compose variables file.
+COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then echo docker compose; \
+	elif command -v podman-compose >/dev/null 2>&1; then echo podman-compose; fi)
+DEPLOY_UI_PORT ?= 43117
+DAY ?= 2026-12-03
+export DEPLOY_UI_PORT
+DC = cd deploy && $(COMPOSE) -f compose.yaml
+DAGSTER_IN_STACK = $(DC) exec -T webserver dagster
+
+deploy-env:
+	@[ -n "$(COMPOSE)" ] || { echo "No docker compose or podman-compose found"; exit 1; }
+	@if [ ! -f deploy/.env ]; then cp deploy/.env.example deploy/.env && echo "Created deploy/.env"; fi
+
+deploy-build: deploy-env
+	$(DC) build usercode
+
+# --force-recreate: podman-compose 1.5 otherwise restarts the old containers
+# after a rebuild, still on the previous image.
+deploy-up: deploy-build
+	$(DC) up -d --force-recreate
+	@echo "Dagster UI: http://127.0.0.1:$(DEPLOY_UI_PORT)"
+
+deploy-down: deploy-env
+	$(DC) down
+
+# Also deletes the run history (pgdata) and the Parquet outputs (data).
+deploy-clean: deploy-down
+	$(DC) down -v
+
+deploy-ps: deploy-env
+	$(DC) ps
+
+deploy-logs: deploy-env
+	$(DC) logs --tail=100 $(SERVICE)
+
+deploy-psql: deploy-env
+	$(DC) exec postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+# Submitted through the instance: queued, then launched by the daemon.
+# Verify the deployment: locations, daemons, runs and ticks (deploy/check.py).
+# Against make dev: make deploy-check CHECK_URL=http://127.0.0.1:3000
+CHECK_URL ?= http://127.0.0.1:$(DEPLOY_UI_PORT)
+CHECK_HOURS ?= 24
+deploy-check:
+	uv run python deploy/check.py --url $(CHECK_URL) --hours $(CHECK_HOURS) $(CHECK_ARGS)
+
+deploy-run-daily: deploy-env
+	$(DAGSTER_IN_STACK) job launch -w /opt/dagster/dagster_home/workspace.yaml -j daily_refresh
+
+deploy-run-day: deploy-env
+	$(DAGSTER_IN_STACK) job launch -w /opt/dagster/dagster_home/workspace.yaml -j temperatures_daily \
+		--tags '{"dagster/partition": "$(DAY)"}'
