@@ -25,6 +25,9 @@ the longer guide is `docs/guide/index.html`.
 | Container deployment | `make deploy-up`, `make deploy-ps`, `make deploy-logs SERVICE=...`, `make deploy-clean` |
 | Verify a deployment | `make deploy-check` (`CHECK_URL=http://127.0.0.1:3000` for `make dev`) |
 | Break-it lab | `make lab ARGS=list`, `make lab ARGS="start 3"` |
+| Prefect (optional) | `make prefect-server`, `make prefect-serve`, `make dev-handoff`, `make handoff-on`, `make prefect-check` |
+| Prefect tests | `uv sync --group prefect` then `make test` (skipped without the group) |
+| Stack with Prefect | `make deploy-prefect-up`, `make deploy-prefect-check`, `make deploy-prefect-clean` |
 
 Use `uv` (never pip or poetry). Run commands from the repository root: the
 Makefile sets `DATA_ROOT` and `DAGSTER_HOME` under `./data`, and Dagster's CLI
@@ -55,6 +58,11 @@ not use.
   installs the `deploy` dependency group from `uv.lock`.
 - The break-it lab: `practice/`. A scenario is one `Scenario` in
   `practice/scenarios.py`; its edits apply to a copy, never to the tree.
+  Prefect scenarios carry `prefect=True` and run on ports 47251/47252.
+- Prefect (optional): flows in `src/starter_prefect/`, the work-pool
+  deployment in `prefect.yaml`, the handoff sensor in
+  `src/starter/defs/handoff.py`, paths and the event name in
+  `src/starter/shared.py` (imports neither orchestrator).
 
 ## Rules
 
@@ -98,6 +106,18 @@ not use.
 13. When you change something a lab scenario edits, `make test` fails in
     `tests/test_practice_lab.py`: update the scenario's edit and its quoted
     output in `practice/scenarios.py` (run it with `make lab`).
+14. Dagster owns the data, Prefect the actions: a dataset others query is a
+    Dagster asset; an action in the world is a Prefect flow. Prefect flows
+    read Dagster's files through `starter.shared` and write only under
+    `ACTIONS_ROOT`. Never import `prefect` from `src/starter` (the code
+    location and the deploy image must work without it), never rewrite
+    Dagster assets as flows.
+15. Every Prefect command gets `PREFECT_API_URL` explicitly (else it runs
+    against a temporary server) and `PREFECT_HOME` under `data/` (the
+    Makefile does both, and turns telemetry off). Prefect deployments ship
+    with no schedule: the handoff event starts them. Verify a Prefect API
+    against the installed 3.9.8 before using it; the `prefect` pin moves
+    together with `exclude-newer-package` in `pyproject.toml`.
 
 ## Skills
 

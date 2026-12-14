@@ -15,7 +15,7 @@
   <div class="wrap">
     <h1>Dagster development guide</h1>
     <p>How this repository uses Dagster: the whole model on one screen, then one chapter per concept with code from the starter, the steps to add one, and the usual mistakes. Standard Dagster only.</p>
-    <p class="meta">Dagster 1.13.31. Paths are relative to the repository root; <code>defs/</code> stands for <code>src/starter/defs/</code>. Open this file straight from disk; it needs no server.</p>
+    <p class="meta">Dagster 1.13.31; Prefect 3.9.8 in chapter 15 (optional). Paths are relative to the repository root; <code>defs/</code> stands for <code>src/starter/defs/</code>. Open this file straight from disk; it needs no server.</p>
   </div>
 </header>
 
@@ -36,6 +36,7 @@
     <a href="#recipe">12 Add a pipeline</a>
     <a href="#outgrow">13 Outgrowing it</a>
     <a href="#deploy">14 Deploying</a>
+    <a href="#prefect">15 With Prefect</a>
   </div>
 </nav>
 
@@ -814,7 +815,7 @@ run_launcher:
           <tr><td><code>deploy/kubernetes/</code></td><td>Deployments + a Job per run</td><td>Postgres + a volume</td><td>the daemon, one Job per run</td><td>several locations, per-run resources</td></tr>
         </tbody>
       </table></div>
-      <p>After every release, run <code>make deploy-check</code>: it reports locations that failed to load, daemons without a recent heartbeat, failed runs, and failed schedule or sensor <b>ticks</b>. A schedule whose evaluation fails launches no run, so it never shows up among failed runs. <code>deploy/README.md</code> walks through six failures to cause on purpose; <code>practice/</code> has twelve more at the code level (<code>make lab ARGS=list</code>).</p>
+      <p>After every release, run <code>make deploy-check</code>: it reports locations that failed to load, daemons without a recent heartbeat, failed runs, and failed schedule or sensor <b>ticks</b>. A schedule whose evaluation fails launches no run, so it never shows up among failed runs. <code>deploy/README.md</code> walks through six failures to cause on purpose; <code>practice/</code> has twenty more, eight of them about the Prefect handoff (<code>make lab ARGS=list</code>).</p>
     </div>
     <aside>
       <h4>Run it</h4>
@@ -823,6 +824,89 @@ run_launcher:
       <ul><li>Trusting "healthy": Dagster calls a daemon healthy for 30 minutes after its last heartbeat. Look at the heartbeat time.</li><li>Rebuilding the image and restarting the old container: the code did not change. Recreate it and check the image id.</li><li>Changing the Postgres password in the env file only: the database keeps the one it was created with.</li><li>Two daemons on one instance: every schedule evaluates twice.</li></ul>
       <h4>Files</h4>
       <ul><li><code>deploy/README.md</code></li><li><code>deploy/compose.yaml</code>, <code>deploy/dagster.yaml</code></li><li><code>deploy/check.py</code></li></ul>
+    </aside>
+  </div>
+</section>
+
+<!-- 15 PREFECT -->
+<section class="ch band" id="prefect">
+  <div class="wrap">
+    <div class="main">
+      <h2><span class="num">15</span>Dagster and Prefect together</h2>
+      <p class="lede">Dagster owns the data: it builds and guards the curated tables. Prefect owns the actions downstream of that data. If the output is a dataset others will query, it is a Dagster asset; if the output is an action in the world (a message, a report sent, a call to someone's API), it is a Prefect flow. Neither replaces the other here.</p>
+      <div class="split">
+        <div class="card"><h3>In the starter</h3><p>When a day of <code>temperatures</code> is materialized and its key check passed, the sensor <code>temperatures_to_prefect</code> (STOPPED by default) sends the event <code>dagster.temperatures.day_ready</code> to the Prefect API. A Prefect deployment triggered by it runs the briefing flow for that day: read the Parquet file, one task per city, pause for a person if a reading is unusual, write a briefing, deliver it with retries. Prefect never writes into <code>data/warehouse/</code>.</p></div>
+        <div class="card"><h3>Install and run</h3><p>Optional: <code>uv sync --group prefect</code> (Prefect 3.9.8 resolves next to Dagster 1.13.31 in one environment). <code>make prefect-server</code>, <code>make prefect-serve</code>, <code>make dev-handoff</code>, <code>make handoff-on</code>, then <code>make backfill DAYS=2026-12-03</code>. <code>make prefect-check</code> verifies the Prefect side.</p></div>
+      </div>
+      <figure class="code"><figcaption><span>src/starter_prefect/briefing.py (shortened)</span></figcaption>
+<pre>@flow(name="daily-temperature-briefing", log_prints=True)
+def temperature_briefing(day: date, require_approval: bool = True, fail_first_delivery: bool = False):
+    readings = load_day(day)                          # DayNotReady if Dagster has not built it
+    cities = readings["city"].unique().sort().to_list()   # discovered at run time
+    assessments = assess_city.map(cities, unmapped(readings)).result()
+    flagged = [a for a in assessments if a["reasons"]]
+    if flagged and require_approval:
+        approval = pause_flow_run(wait_for_input=Approval, timeout=APPROVAL_TIMEOUT_S)
+        if not approval.approve:
+            return Cancelled(message=...)
+    briefing = write_briefing(day, assessments, approval_note)
+    return deliver(briefing, fail_first_delivery)    # @task(retries=2, retry_delay_seconds=2)</pre></figure>
+
+      <h3>The handoff, as built</h3>
+      <ol class="steps">
+        <li><b>Which sensor.</b> A plain <code>@dg.sensor</code> reading the instance's materialization records of <code>temperatures</code> in order, with the storage id of the last one handled as its cursor. <code>asset_sensor</code> was not used: in 1.13.31 it reads only the newest materialization per tick (<code>limit=1</code> in its source), so a seven-day backfill between two ticks would hand off one day. <code>multi_asset_sensor</code> is superseded in 1.13 (a SupersessionWarning at load) and its rebuilt context drops <code>last_sensor_start_time</code>.</li>
+        <li><b>The check.</b> The blocking key check runs after the materialization, in the same run; the sensor reads that run's <code>ASSET_CHECK_EVALUATION</code> events (<code>instance.all_logs</code>) for the day. Passed: hand off. Failed or missing: skip it with a warning. Run still going: stop and look again next tick.</li>
+        <li><b>Once per materialization.</b> Each materialization is handed off once. A re-run of a day is new data and is handed off again; starting the sensor does not replay what was materialized before it was started; days materialized while it was stopped or unconfigured go out later.</li>
+        <li><b>Event, not import.</b> The sensor POSTs to <code>$PREFECT_API_URL/events</code> with the standard library, so the code location and its image need no Prefect. Without <code>PREFECT_API_URL</code> it skips with "Prefect not configured". The event id derives from (run, day); Prefect 3.9.8 ignored a repeated id, so a retried tick does not start a second run.</li>
+        <li><b>The alternative.</b> <code>HANDOFF_DEPLOYMENT=daily-temperature-briefing/served</code> makes the sensor create a run of that deployment directly (with an idempotency key). Event: decoupled, Dagster does not know who listens, more listeners need no Dagster change. Direct call: one moving part less (no trigger to get wrong), but Dagster must know the deployment's name and breaks when it is renamed.</li>
+      </ol>
+      <figure class="code"><figcaption><span>src/starter_prefect/serve.py: the trigger</span></figcaption>
+<pre>ON_DAGSTER_HANDOFF = DeploymentEventTrigger(
+    name="served-briefing-on-dagster-handoff",
+    expect={HANDOFF_EVENT},
+    match={"prefect.resource.id": HANDOFF_RESOURCE},
+    parameters={"day": "{{ event.payload.day }}"},
+)
+temperature_briefing.serve(name="served", triggers=[ON_DAGSTER_HANDOFF])</pre></figure>
+
+      <h3>Concept by concept</h3>
+      <div class="scroll"><table class="stack">
+        <thead><tr><th>Dagster</th><th>Prefect 3</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr><td>asset function / op: <code>@dg.asset def temperatures(...)</code></td><td>task: <code>@task def assess_city(city, readings)</code></td><td>A task returns a value to its caller; nothing stores it unless persistence is on.</td></tr>
+          <tr><td>run of a job</td><td>flow run: <code>temperature_briefing("2026-12-03")</code></td><td>Calling the flow function is a run; its final state comes from what it returns or raises.</td></tr>
+          <tr><td>schedule: <code>ScheduleDefinition(cron_schedule=...)</code></td><td>deployment schedule: <code>flow.serve(cron="0 7 * * *")</code></td><td>The server pre-creates scheduled runs. This repo has none: the event starts runs.</td></tr>
+          <tr><td>code location, code server</td><td>deployment: <code>flow.serve(...)</code> or <code>prefect.yaml</code> + <code>prefect deploy</code></td><td>A deployment is the server-side record that makes a flow runnable by the API.</td></tr>
+          <tr><td>run queue + daemon + run launcher</td><td>work pool + worker: <code>prefect worker start --pool briefings</code></td><td>Or a served process, which polls for its own deployment's runs and starts each as a subprocess.</td></tr>
+          <tr><td>resource, <code>dg.EnvVar("KEY")</code></td><td>block, variable: <code>Secret.load("key")</code>, <code>Variable.get("name")</code></td><td>Blocks and variables are stored by the Prefect server, not in code.</td></tr>
+          <tr><td>run status sensor: <code>@dg.run_status_sensor</code></td><td>automation: a trigger on <code>prefect.flow-run.Failed</code> plus an action</td><td>Automations run server-side; the deployment trigger above is one.</td></tr>
+          <tr><td>IO manager</td><td>result persistence (partial)</td><td>Off by default (<code>results.persist_by_default</code> is False in 3.9.8). It stores task results for retries and caching, not tables for others to read.</td></tr>
+          <tr><td>asset check: <code>@dg.asset_check(blocking=True)</code></td><td>nothing built in</td><td>Write an ordinary task that raises; there is no check record or UI for it.</td></tr>
+          <tr><td>partitions, backfills</td><td>a <code>day</code> parameter and your own loop</td><td>No partition status, no "missing days" view; a backfill is runs with different parameters.</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>What Prefect has that Dagster does not</h3>
+      <ul>
+        <li><b>Pause for input.</b> <code>pause_flow_run(wait_for_input=Approval)</code> stops a running flow until a person resumes it with a form in the UI (or <code>resume_flow_run(id, run_input={...})</code>, <code>make prefect-approve</code>). The process waits; an unanswered pause fails the run after its timeout (1 hour by default). <code>suspend_flow_run</code> instead exits and re-runs later, which needs persisted results; not used here.</li>
+        <li><b>Plain control flow and runtime mapping.</b> <code>if</code>, <code>for</code> and <code>.map()</code> over values found at run time (the cities in the file) instead of a graph declared up front.</li>
+        <li><b>Input-hash task caching.</b> A task with <code>cache_policy=INPUTS</code> reuses an earlier result for the same inputs. The default policy also hashes the task's source and the flow run id, so by default nothing is reused across runs; any cache policy turns persistence on for that task.</li>
+        <li><b>Crashed, distinct from Failed.</b> Failed is the code's doing; Crashed is the infrastructure's. Stopping the served process while a run waited for approval gave <code>Crash detected! Execution was aborted by a termination signal.</code></li>
+      </ul>
+
+      <h3>Cloud-only in Prefect</h3>
+      <p>Checked against prefect.io/docs on 2026-12-14. The open-source server does events, custom events, event and composite triggers, automations, deployment triggers, process/Docker/Kubernetes work pools with workers, and pause/resume. Only Prefect Cloud has: metric triggers; push work pools and Prefect Managed infrastructure; the <code>send-email-notification</code>, <code>declare-incident</code> and archive/unarchive-flow actions; inbound webhooks; the AI log summary in automation templates; SLAs (also experimental); the built-in detection of unresponsive (zombie) runs; RBAC, SSO and audit logs.</p>
+
+      <h3>The official bridge</h3>
+      <p><code>dagster-prefect</code> (0.29.31 matches Dagster 1.13.31) goes the other way: a Dagster asset launches a Prefect deployment run or background task through Dagster Pipes, with Dagster as the control plane. Its docs page calls it "considered in a preview stage" and "not considered ready for production use". This repository does not use it.</p>
+    </div>
+    <aside>
+      <h4>Run it</h4>
+      <ul><li><code>make prefect-server</code>, <code>make prefect-serve</code></li><li><code>make dev-handoff</code>, <code>make handoff-on</code></li><li><code>make prefect-deploy</code>, <code>make prefect-worker</code> (work pool)</li><li><code>make deploy-prefect-up</code> (containers)</li></ul>
+      <h4>Common mistakes</h4>
+      <ul><li>No <code>PREFECT_API_URL</code>: the client starts a temporary server and the run never shows in your UI.</li><li>A submitted future nobody waits on: the task fails, the flow is Completed.</li><li>Serving and deploying the same flow with the same trigger: one event, two runs.</li><li>Deleting a deployment but not its trigger: every event then fails the trigger's action.</li><li>Taking a Paused run for a hang and restarting the process: it ends Crashed.</li></ul>
+      <h4>Files</h4>
+      <ul><li><code>src/starter/defs/handoff.py</code></li><li><code>src/starter/shared.py</code></li><li><code>src/starter_prefect/</code>, <code>prefect.yaml</code></li><li><code>deploy/compose.prefect.yaml</code>, <code>deploy/check_prefect.py</code></li></ul>
     </aside>
   </div>
 </section>

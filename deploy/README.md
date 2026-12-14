@@ -11,6 +11,9 @@ break them on purpose.
   podman-compose 1.5.0 (rootless); the files are standard Compose and also
   target `docker compose`, which was not available to test.
 - `check.py`: verify a running deployment (`make deploy-check`).
+- `compose.prefect.yaml`, `check_prefect.py`, `sensor.py`: the optional
+  Prefect side, its check, and a sensor on/off switch (see "Optional:
+  Prefect downstream" below).
 - `systemd/`: the same processes as three systemd services on one box
   (`systemd/README.md`; validated by hand, not installed).
 - `kubernetes/`: values for the official Helm chart (`kubernetes/README.md`;
@@ -313,6 +316,123 @@ check:   schedule regional_refresh_schedule        RUNNING ticks 1, failed 1
 check:   PROBLEM schedule regional_refresh_schedule: 1 failed tick(s), latest: dagster._core.errors.ScheduleExecutionError: Error occurred during the evaluation of schedule regional_refresh_schedule <- cause: KeyError: 'REFRESH_REGION'
 ```
 
+## Optional: Prefect downstream (`compose.prefect.yaml`)
+
+Dagster owns the data, Prefect the actions on it (root `README.md`). The
+second compose file adds three containers to the same project, and one
+setting to a Dagster container:
+
+| Service | Command | Role |
+|---|---|---|
+| `prefect-postgres` | `postgres` (postgres:17-alpine) | Prefect's own database, not Dagster's; Prefect needs PostgreSQL 14.9+ and the `pg_trgm` extension, which its first migration creates |
+| `prefect-server` | `prefect server start --host 0.0.0.0 --port 4200` | API, UI and background services (triggers, scheduler, ...); UI on `127.0.0.1:47232` (`DEPLOY_PREFECT_PORT`) |
+| `prefect-flows` | `python -m starter_prefect.serve` | the served briefing flow: registers the deployment and its event trigger, runs each flow run as a subprocess |
+| `usercode` (changed) | | gets `PREFECT_API_URL=http://prefect-server:4200/api`; sensors execute in the code server |
+
+The Prefect image is built from the same `Dockerfile` and `uv.lock` with
+`EXTRA_GROUPS=--group prefect` (`localhost/dagster_builder_prefect`); the
+Dagster image stays without Prefect, since the sensor uses only the standard
+library. `prefect-flows` mounts the Dagster `data` volume **read-only** and
+writes briefings to its own volume, `actions`. Telemetry is off in both
+Prefect containers. Placeholder credentials as in `.env.example`.
+
+```bash
+make deploy-prefect-up       # build both images, start all seven containers
+make handoff-on SENSOR_URL=http://127.0.0.1:43117   # the sensor ships STOPPED
+make deploy-run-day DAY=2026-12-03
+make deploy-prefect-check    # check.py, then check_prefect.py; exit 1 if either finds a problem
+make deploy-prefect-logs SERVICE=prefect-flows
+make deploy-prefect-clean    # down -v: both databases, Parquet files, briefings
+```
+
+Bring it down with `deploy-prefect-down`/`-clean`, not `deploy-down`, which
+only knows `compose.yaml`.
+
+```
+make deploy-run-day ---> run in usercode ---> materialization + key check (Postgres, data volume)
+daemon asks usercode to evaluate temperatures_to_prefect (every 30 s)
+   usercode --POST http://prefect-server:4200/api/events--> event dagster.temperatures.day_ready
+prefect-server: trigger matches -> creates a flow run of daily-temperature-briefing/served
+prefect-flows polls, starts the run: reads /opt/dagster/data (ro), writes /opt/dagster/actions
+```
+
+Real output after `make deploy-run-day DAY=2026-12-03` with the sensor on:
+
+```
+sensor   temperatures_to_prefect          RUNNING ticks 2, failed 0
+OK
+
+prefect server: 3.9.8
+deployment: READY, pool none
+handoff events in the last 24h: 1
+flow runs in the last 24h: Completed 1
+OK
+```
+
+`check_prefect.py` (standard library) asks the Prefect REST API for: the
+deployment (exists, paused, READY = a served process or worker polled it
+recently), an enabled trigger running it, ONLINE workers for a work-pool
+deployment, handoff events and failed automation actions in the window, the
+deployment's flow runs by state (Failed/Crashed, Late, Scheduled or Pending
+for over 5 minutes are problems; Paused is a warning), failed tasks inside
+Completed runs, and more handoff events than runs. Its unit tests use
+canned answers (`tests/test_deploy_check_prefect.py`).
+
+### The handoff's failure modes
+
+Each was caused on the running stack or on the local `make` setup; the
+lines are real.
+
+**Prefect server down.** `podman stop dagster_builder_deploy_prefect-server_1`,
+then a day materialized. The sensor's tick **fails** (it raises, so the
+day is not consumed) and the Dagster check shows it:
+
+```
+PROBLEM sensor temperatures_to_prefect: 1 failed tick(s), latest: dagster._core.errors.SensorExecutionError: Error occurred during the execution of evaluation_fn for sensor temperatures_to_prefect <- cause: socket.gaierror: [Errno -2] Name or service not known
+PROBLEM cannot query http://127.0.0.1:47232/api: <urlopen error [Errno 111] Connection refused>
+```
+
+After `podman start`, the next tick handed the waiting day off
+(`Handed off to Prefect: 2026-12-05.`). Events carry an id derived from
+(Dagster run, day); the server ignored a repeated id (verified: posting
+the same event twice gave one event and one run), so a tick that fails
+halfway and is retried does not start a second run.
+
+**Served flow down.** `podman stop dagster_builder_deploy_prefect-flows_1`,
+then a day materialized: the trigger still creates the run, nobody takes
+it. Stopping a served process also pauses its deployment (which in Prefect
+3.9.8 stops schedules, not triggers):
+
+```
+PROBLEM deployment daily-temperature-briefing/served is NOT_READY: no served process or worker has polled it since 2026-12-14T21:03:36.766410Z
+PROBLEM run Late for 23s: ambrosial-goose [2026-12-04]: nothing is picking it up
+WARNING deployment daily-temperature-briefing/served is paused (schedules only: triggers still run)
+```
+
+After `podman start`, the Late run was picked up and completed.
+
+**A run waiting for approval.** 2026-12-05 has frost in Berlin, so its run
+paused: `WARNING run Paused, waiting for approval: married-zebra [2026-12-05]`.
+`make prefect-approve LOCAL_PREFECT_PORT=47232 RUN=<id> APPROVE=false NOTE=...`
+rejected it: `Cancelled | Briefing for 2026-12-05 rejected: ...`, nothing in
+the outbox. Restarting `prefect-flows` while a run is paused kills it
+(Crashed), so answer it first.
+
+**Sensor off, or not configured.** Both look like "Dagster finished, Prefect
+did nothing". `check.py` shows `STOPPED ticks 0` for the first; for the
+second (no `PREFECT_API_URL` in `usercode`, e.g. the stack started with
+`make deploy-up`) every tick is skipped with `Prefect not configured:
+PREFECT_API_URL is not set where this code location runs.` and nothing is
+consumed. Lab scenarios 13 to 20 (`practice/`) cover these and more:
+trigger mismatch, workers on the wrong pool, the temporary server,
+unawaited futures, a day Dagster has not built.
+
+**Deleting a deployment leaves its trigger.** `prefect deployment delete`
+(or the UI) removes the deployment; its trigger automation stays and fails
+on every event (`PROBLEM 1 automation action(s) failed, latest: Unexpected
+status from 'run-deployment' action: 404`). `make prefect-forget` deletes
+both.
+
 ## Secrets and environment variables
 
 - **Scope secrets to the container that needs them.** Only the process that
@@ -354,3 +474,16 @@ exit 0) and against the hand-started systemd layout (`deploy/systemd/README.md`)
 Its unit tests (`tests/test_deploy_check.py`) use canned GraphQL answers.
 Every GraphQL field it asks for was checked by introspecting the running
 1.13.31 webserver.
+
+The Prefect side, on 2026-12-14 with prefect 3.9.8: `make deploy-prefect-up`
+built both images and started seven containers; the usercode container
+has `PREFECT_API_URL` set and no Prefect installed (`ModuleNotFoundError: No
+module named 'prefect'`). With the sensor started through `deploy/sensor.py`,
+`make deploy-run-day DAY=2026-12-03` led to the event, a Completed flow run
+and `briefings/2026-12-03.md` and `outbox/2026-12-03.md` in the `actions`
+volume; writing to the read-only data mount from `prefect-flows` failed
+(`Read-only file system`). The server-down, flows-down and approval cases
+above were caused on that stack (the others locally and in the lab), and `make deploy-prefect-clean` removed its containers,
+volumes and network; the other containers on the machine were unchanged.
+Every REST path `check_prefect.py` uses was called against the running
+3.9.8 server.

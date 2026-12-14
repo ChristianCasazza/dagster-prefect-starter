@@ -30,8 +30,11 @@ Then, when you want to see a real deployment or practise debugging one:
 make deploy-up      # the same project as four containers: Postgres, code server, webserver, daemon
 make deploy-check   # verify it: locations, daemons, runs, schedule and sensor ticks
 make deploy-clean   # remove the containers and their volumes
-make lab ARGS=list  # twelve broken copies of this project to diagnose (practice/)
+make lab ARGS=list  # twenty broken copies of this project to diagnose (practice/)
 ```
+
+And, optionally, Prefect downstream of the data (below):
+`make prefect-server`, `make prefect-serve`, `make dev-handoff`, `make handoff-on`.
 
 Without `make`: `uv sync`, then `uv run dg check defs`, `uv run dg launch --job daily_refresh`,
 `uv run dg dev` and `uv run pytest`.
@@ -52,12 +55,14 @@ history to compare with and logs a warning saying so.
 ## What's inside
 
 ```
-pyproject.toml                    dependencies (+ a deploy group), ruff + pytest config; [tool.dg] names the code location
-Makefile                          install, dev, check-defs, materialize, backfill, query, test, lint, deploy-*, lab
+pyproject.toml                    dependencies (+ deploy and optional prefect groups), ruff + pytest config; [tool.dg]
+Makefile                          install, dev, check-defs, materialize, backfill, query, test, lint, deploy-*, lab, prefect-*
+prefect.yaml                      the work-pool deployment of the Prefect briefing flow (optional)
 seeds/                            countries.csv, cities.csv, temperatures.csv: the offline input data
 src/starter/
   definitions.py                  the code location: @dg.definitions + load_from_defs_folder
   resources.py                    LocalStorage, the one ConfigurableResource (seed and Parquet paths)
+  shared.py                       paths and the handoff event name, shared with Prefect (no orchestrator imports)
   io_manager.py                   ParquetIOManager, written out in full
   guards.py                       the write guard: refuse an empty result or a large shrink
   defs/                           everything here is loaded automatically
@@ -71,12 +76,18 @@ src/starter/
     serving/capital_cities.sql    the SQL it runs
     serving/cities_by_continent.py  a partitioned asset (one partition per continent)
     automation.py                 a job by tag + schedule, a partitioned job + schedule, a sensor
+    handoff.py                    the sensor that hands each checked day to Prefect (STOPPED)
+src/starter_prefect/              optional Prefect flows downstream of the data (briefing.py, serve.py)
 tests/test_starter.py             loads the definitions and runs everything into a temp dir
 tests/test_conventions.py         project rules: layer groups, descriptions, key checks, io_manager
 tests/test_deploy_check.py        deploy/check.py on canned GraphQL answers
+tests/test_handoff.py             the handoff sensor against a fake Prefect API (no Prefect needed)
+tests/test_prefect_briefing.py    the Prefect flow on Prefect's test harness (skipped without Prefect)
+tests/test_deploy_check_prefect.py deploy/check_prefect.py on canned REST answers
 tests/test_practice_lab.py        every lab scenario still applies to the current tree
 deploy/                           a real deployment: Dockerfile, compose.yaml, dagster.yaml, workspace.yaml,
-                                  check.py, break-it exercises (deploy/README.md)
+                                  check.py, break-it exercises (deploy/README.md); compose.prefect.yaml,
+                                  check_prefect.py and sensor.py for the optional Prefect side
 deploy/systemd/                   the same as three systemd services on one box
 deploy/kubernetes/                values for the official Dagster Helm chart
 practice/                         the break-it lab: lab.py, scenarios.py, README.md
@@ -248,6 +259,67 @@ the official Helm chart. The image installs the `deploy` dependency group
 | `make deploy-down` / `make deploy-clean` | remove the containers / and their volumes |
 | `make lab ARGS="start 3"` | the break-it lab (`practice/README.md`) |
 
+## Dagster and Prefect together (optional)
+
+The two have different jobs here. **Dagster owns the data**: it builds and
+guards the curated tables, exactly as above. **Prefect owns the actions**
+downstream of that data: things that happen in the world because a table
+is ready. Rule of thumb: if the output is a dataset others will query, it is
+a Dagster asset; if the output is an action in the world (a message, a
+report sent, a ticket, a call to someone else's API), it is a Prefect flow.
+Prefect only reads Dagster's Parquet files and writes to its own folder
+(`ACTIONS_ROOT`, default `data/actions/`), never into `data/warehouse/`.
+
+```
+ Dagster (owns the data)                                Prefect (owns the actions)
+ temperatures_landing -> temperatures [day]             deployment daily-temperature-briefing
+        key check passed for that day                     trigger: event dagster.temperatures.day_ready
+                 |                                                 |  day = {{ event.payload.day }}
+ sensor temperatures_to_prefect --- POST /api/events ---> flow run temperature_briefing(day)
+ (STOPPED by default; cursor = last          read data/warehouse/temperatures/<day>.parquet
+  materialization handed off)                one task per city -> flag frost/heat
+                                             flagged? pause for a person's approval
+                                             write data/actions/briefings/<day>.md (+ artifact)
+                                             deliver (retries) -> data/actions/outbox/<day>.md
+```
+
+- **The flow**: `src/starter_prefect/briefing.py`, written the way a Prefect
+  user would, with comments for a Dagster user. Unusual reading = a minimum
+  below 0 C (frost) or a maximum above 30 C (heat); with the seed data,
+  2026-12-03 and 2026-12-04 flag nothing and the other days flag Berlin.
+- **The handoff**: `src/starter/defs/handoff.py`, a plain `@dg.sensor`
+  (shipped STOPPED). For each new materialization of a day of
+  `temperatures` whose blocking key check passed in that run, it POSTs one
+  custom event to the Prefect REST API with the standard library: the
+  Dagster side never imports Prefect, and without `PREFECT_API_URL` it skips
+  with "Prefect not configured". A re-run of a day is handed off again; starting
+  the sensor does not replay history. `HANDOFF_DEPLOYMENT=<flow>/<deployment>`
+  switches it to creating a run of that deployment directly (simpler; Dagster
+  then knows who listens). The `docs/guide` chapter explains the choices.
+- **Install**: `uv sync --group prefect` (Prefect 3.9.8, in the same
+  environment as Dagster 1.13.31; the `prefect-*` targets do it). Without the
+  group, everything else works and the Prefect tests are skipped.
+
+| Target | What it does |
+|---|---|
+| `make prefect-server` | Prefect API and UI on `http://127.0.0.1:47231`; its database and home in `data/prefect_home` |
+| `make prefect-serve` | the simple way: one process registers the deployment with its trigger and runs the flow |
+| `make prefect-deploy` / `make prefect-worker` | the second way: process work pool `briefings`, `prefect.yaml`, a worker |
+| `make dev-handoff`, then `make handoff-on` | `make dev` with the sensor pointed at Prefect, then switch the sensor on |
+| `make prefect-run DAY=...` / `prefect-runs` / `prefect-approve RUN=<id>` | a run by hand, recent runs, answer a paused run |
+| `make prefect-check` | the Prefect side of the handoff (`deploy/check_prefect.py`) |
+| `make prefect-forget DEPLOYMENT=served` | delete a deployment and its trigger (deleting only the deployment leaves the trigger) |
+| `make deploy-prefect-up` / `deploy-prefect-check` / `deploy-prefect-clean` | the container stack plus Prefect (`deploy/README.md`) |
+
+Every Prefect target sets `PREFECT_API_URL` explicitly: without it a Prefect
+client starts a temporary server of its own and the UI shows nothing. The
+Makefile also keeps `PREFECT_HOME` in `data/` (never `~/.prefect`) and turns
+Prefect's telemetry off (`PREFECT_SERVER_ANALYTICS_ENABLED=false`,
+`DO_NOT_TRACK=1`). The deployment has no schedule: the event starts it. Use
+the served deployment or the worker one, not both at once (one event would
+start two runs). Lab scenarios 13 to 20 (`practice/`) break the handoff on
+purpose.
+
 ## When you outgrow this
 
 When you find yourself copying the same landing/clean/check module for the
@@ -264,7 +336,8 @@ several runs hit one rate-limited API.
 `docs/guide/index.html` is a longer, chapter-by-chapter guide to the Dagster
 concepts used here (AssetSpec, code locations, resources, IO managers,
 partitions and backfills, checks, jobs, schedules, sensors, pools, and from
-`make dev` to a deployment), with the code taken from this repository.
+`make dev` to a deployment, and Dagster with Prefect), with the code taken
+from this repository.
 Open it from disk in a browser.
 
 ## Licence
