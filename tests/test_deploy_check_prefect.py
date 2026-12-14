@@ -32,7 +32,9 @@ def run(state: str, state_type: str, age: float = 60, day: str = "2026-12-03") -
     }
 
 
-def answer(*, deployment=True, status="READY", enabled=True, workers=None, runs=(), failed=()):
+def answer(
+    *, deployment=True, status="READY", enabled=True, workers=None, runs=(), failed=(), tasks=()
+):
     dep = {"id": "d1", "status": status, "paused": False, "work_pool_name": None}
     if workers is not None:
         dep["work_pool_name"] = "briefings"
@@ -43,6 +45,7 @@ def answer(*, deployment=True, status="READY", enabled=True, workers=None, runs=
         "handoff_events": 2,
         "failed_actions": list(failed),
         "runs": list(runs),
+        "failed_tasks": list(tasks),
         "workers": workers,
     }
 
@@ -52,8 +55,9 @@ def test_shares_the_event_name_with_the_sensor():
 
 
 def test_healthy():
-    result = check.summarize(answer(runs=[run("Completed", "COMPLETED")]), DEP, NOW)
-    assert result["problems"] == [] and result["runs"] == {"Completed": 1}
+    runs = [run("Completed", "COMPLETED"), run("Completed", "COMPLETED")]
+    result = check.summarize(answer(runs=runs), DEP, NOW)
+    assert result["problems"] == [] and result["runs"] == {"Completed": 2}
     assert check.report(result, 24).endswith("OK")
 
 
@@ -61,6 +65,9 @@ def test_no_process_polling_and_no_trigger():
     result = check.summarize(answer(status="NOT_READY", enabled=False), DEP, NOW)
     assert result["problems"][0].startswith(f"deployment {DEP} is NOT_READY")
     assert result["problems"][1] == f"no enabled trigger runs {DEP}: events start nothing"
+    assert result["problems"][2] == (
+        f"2 handoff event(s) but 0 run(s) of {DEP}: does its trigger match the event?"
+    )
 
 
 def test_missing_deployment_and_failed_action():
@@ -93,5 +100,15 @@ def test_late_stuck_failed_and_paused_runs():
 
 def test_work_pool_without_online_worker():
     workers = [{"status": "OFFLINE"}]
-    result = check.summarize(answer(workers=workers), DEP, NOW)
+    runs = [run("Completed", "COMPLETED")] * 2
+    result = check.summarize(answer(workers=workers, runs=runs), DEP, NOW)
     assert result["problems"] == ["no ONLINE worker in pool briefings"]
+
+
+def test_failed_task_inside_a_completed_run():
+    runs = [run("Completed", "COMPLETED")] * 2
+    tasks = [{"name": "deliver-a08", "state_name": "Failed", "flow_run_id": "0bd1ce11-aaaa"}]
+    result = check.summarize(answer(runs=runs, tasks=tasks), DEP, NOW)
+    assert result["problems"] == [
+        "task deliver-a08 Failed inside flow run brave-fox, which is Completed (an unawaited future?)"
+    ]

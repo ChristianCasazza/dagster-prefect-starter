@@ -9,8 +9,9 @@ deployment exists, is not paused and is READY (a served process or a worker
 polled it recently); an enabled trigger starts it; the pool has an ONLINE
 worker (work-pool deployments); handoff events received and failed
 automation actions in the window; its flow runs by state, with failed,
-Late and stuck runs as problems and Paused runs as a warning (a person has
-to approve them). Exit 0 / 1 / 3 as check.py. Standard library only.
+Late and stuck runs, and failed tasks inside Completed runs, as problems,
+and Paused runs as a warning (a person has to approve them); more handoff
+events than runs. Exit 0 / 1 / 3 as check.py. Standard library only.
 """
 
 import argparse
@@ -53,6 +54,10 @@ def fetch(url: str, deployment: str, since: float) -> dict:
         runs = {"deployments": {"id": {"any_": [dep["id"]]}}, "limit": 200}
         runs["flow_runs"] = {"expected_start_time": {"after_": after}}
         data["runs"] = call(url, "/flow_runs/filter", runs)
+        # Failed tasks inside those runs (a run can be Completed regardless).
+        failed = {"type": {"any_": ["FAILED", "CRASHED"]}}
+        runs["task_runs"] = {"state": failed}
+        data["failed_tasks"] = call(url, "/task_runs/filter", runs)
         if dep.get("work_pool_name"):
             pool = urllib.parse.quote(dep["work_pool_name"])
             data["workers"] = call(url, f"/work_pools/{pool}/workers/filter", {})
@@ -102,6 +107,20 @@ def summarize(data: dict, deployment: str, now: float) -> dict:
             problems.append(f"run {state} for {now - start:.0f}s: {name}: nothing is picking it up")
         elif state == "Paused":
             warnings.append(f"run Paused, waiting for approval: {name} ({run['id'][:8]})")
+    completed = {r["id"]: r["name"] for r in data["runs"] if r["state_type"] == "COMPLETED"}
+    for task in data.get("failed_tasks", []):
+        if task["flow_run_id"] in completed:
+            problems.append(
+                f"task {task['name']} {task['state_name']} inside flow run "
+                f"{completed[task['flow_run_id']]}, which is Completed (an unawaited future?)"
+            )
+    events = data["handoff_events"]
+    if dep is not None and events > len(data["runs"]):
+        note = f"{events} handoff event(s) but {len(data['runs'])} run(s) of {deployment}"
+        if data["runs"]:  # runs by hand or re-sent events make this inexact
+            warnings.append(note)
+        else:
+            problems.append(f"{note}: does its trigger match the event?")
     return {
         "problems": problems,
         "warnings": warnings,
