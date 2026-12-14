@@ -20,6 +20,7 @@ make check-defs     # load the definitions
 make data           # build every table: make materialize, then make backfill
 make materialize    # run the daily job, then every partition of cities_by_continent
 make backfill       # run the daily-partitioned temperatures job, one run per day
+make runs           # the most recent runs and their status
 make query          # SELECT * FROM the capital_cities output, with DuckDB
 make dev            # the Dagster UI on http://localhost:3000
 make test           # pytest

@@ -1,4 +1,4 @@
-.PHONY: help install home dev check-defs data materialize backfill query test lint format clean-data \
+.PHONY: help install home dev check-defs data materialize backfill runs query test lint format clean-data \
 	deploy-env deploy-build deploy-up deploy-down deploy-clean deploy-ps deploy-logs deploy-psql \
 	deploy-run-daily deploy-run-day deploy-check lab \
 	prefect-server prefect-serve prefect-deploy prefect-worker prefect-run prefect-approve \
@@ -42,6 +42,7 @@ help:
 	@echo "make data         build every table: make materialize, then make backfill"
 	@echo "make materialize  run the daily job, then every partition of cities_by_continent"
 	@echo "make backfill     run temperatures_daily for every day (DAYS=\"2026-12-03 ...\")"
+	@echo "make runs         the most recent runs and their status (RUNS=20 for more)"
 	@echo "make query        query the Parquet output with DuckDB (SQL=\"...\")"
 	@echo "make test         pytest"
 	@echo "make lint         ruff check + ruff format --check"
@@ -91,13 +92,27 @@ dev: home
 check-defs: home
 	uv run dg check defs
 
+# The most recent runs, one line each (RUNS=20 for more).
+RUNS ?= 10
+runs: home
+	@$(SUMMARY) --list $(RUNS)
+
 # Everything the project produces, in one command: the countries and cities
 # tables, then every day of temperatures.
 data: materialize backfill
 
+# dg launch prints nothing when a run succeeds, so each launch is followed by
+# scripts/run_summary.py: the tables written, their row counts, the checks.
+SUMMARY = uv run python scripts/run_summary.py
+
 materialize: home
-	uv run dg launch --job daily_refresh
-	@for p in $(PARTITIONS); do uv run dg launch --assets cities_by_continent --partition $$p || exit 1; done
+	@echo "==> daily_refresh: countries, cities, capital_cities (and their checks)"
+	@uv run dg launch --job daily_refresh; status=$$?; $(SUMMARY) --job daily_refresh; exit $$status
+	@for p in $(PARTITIONS); do \
+		echo "==> cities_by_continent, partition $$p"; \
+		uv run dg launch --assets cities_by_continent --partition $$p; status=$$?; $(SUMMARY) --partition $$p; \
+		[ $$status -eq 0 ] || exit $$status; \
+	done
 
 # One run of temperatures_daily per day, the way a backfill launched from the
 # UI runs. Default: every day of the partitions definition; pick days with
@@ -105,7 +120,11 @@ materialize: home
 backfill: home
 	@days="$(DAYS)"; [ -n "$$days" ] || days=$$(uv run python -c \
 		"from starter.defs.landing.temperatures import DAYS; print(*DAYS.get_partition_keys())"); \
-	for d in $$days; do uv run dg launch --job temperatures_daily --partition $$d || exit 1; done
+	for d in $$days; do \
+		echo "==> temperatures_daily, day $$d"; \
+		uv run dg launch --job temperatures_daily --partition $$d; status=$$?; $(SUMMARY) --job temperatures_daily --partition $$d; \
+		[ $$status -eq 0 ] || exit $$status; \
+	done
 
 query:
 	uv run python -c "import duckdb, sys; duckdb.sql(sys.argv[1]).show()" "$(SQL)"
