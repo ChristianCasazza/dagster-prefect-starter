@@ -9,7 +9,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-pytest.importorskip("prefect")
+# prefect.flows, not prefect: after `uv sync` removes the group, files the
+# Prefect server wrote into its package folder (the UI build) can remain, and
+# `import prefect` then finds an empty namespace package.
+pytest.importorskip("prefect.flows")
 
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.filters import FlowRunFilter, FlowRunFilterId
