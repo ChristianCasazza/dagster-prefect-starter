@@ -115,5 +115,6 @@ def test_write_guard_refuses_a_large_shrink(tmp_path):
         asset_selection=selection, instance=instance, raise_on_error=False
     )
     assert not result.success
-    failure = result.failure_data_for_node("countries")
-    assert "down from 14" in failure.error.message
+    failure = result.failure_data_for_node("seed_landing")
+    assert "countries_landing: 2 rows, down from 14" in failure.error.message
+    assert pl.read_parquet(storage.table_path("countries_landing")).height == 14  # kept

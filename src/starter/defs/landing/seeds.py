@@ -9,11 +9,13 @@ a spec (each returns a new spec; an ``AssetSpec`` is immutable):
 * ``dg.map_asset_specs`` applies a function to every spec in a list.
 
 The specs are built inside a function: a spec left at module scope under
-``defs/`` would be registered as an asset of its own.
+``defs/`` would be registered as an asset of its own. Each table passes the
+write guard before it is yielded, so a seed that shrank keeps the old file.
 """
 
 import dagster as dg
 
+from starter.guards import guard_row_count
 from starter.resources import LocalStorage
 
 SEEDS = {
@@ -50,4 +52,6 @@ def seed_landing(context: dg.AssetExecutionContext, storage: LocalStorage):
     # can_subset=True: a run may select one landing table; produce only those.
     for key in context.selected_asset_keys:
         name = key.to_user_string()
-        yield dg.Output(storage.read_seed(SEEDS[name][0]), output_name=name)
+        frame = storage.read_seed(SEEDS[name][0])
+        guard_row_count(context, frame, key=key)  # several keys here, so name the one
+        yield dg.Output(frame, output_name=name)
