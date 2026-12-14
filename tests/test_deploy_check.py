@@ -113,3 +113,14 @@ def test_running_without_ticks():
         "sensor serving_automation_sensor: RUNNING but no tick in the last 24h"
     ]
     assert "STOPPED" not in check.report(result, 24)
+
+
+def test_error_text_adds_the_root_cause():
+    error = {
+        "message": "DagsterUserCodeLoadError: Error occurred during the loading\nmore",
+        "errorChain": [{"error": {"message": "ModuleNotFoundError: No module named 'boto3'\n"}}],
+    }
+    assert check.error_text(error) == (
+        "DagsterUserCodeLoadError: Error occurred during the loading"
+        " <- cause: ModuleNotFoundError: No module named 'boto3'"
+    )

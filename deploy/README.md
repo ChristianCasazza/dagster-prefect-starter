@@ -347,3 +347,10 @@ daemon evaluated a tick and launched its run
 schedule's recorded start time was moved back a day through the instance
 API so that the daemon had a missed tick to catch up on; that was a
 verification shortcut, not something to do on a real deployment.
+
+`check.py` was also run against `make dev` (on another port, in a scratch
+copy: `locations: dagster_builder loaded`, `daemons heartbeating: 6`, `OK`,
+exit 0) and against the hand-started systemd layout (`deploy/systemd/README.md`).
+Its unit tests (`tests/test_deploy_check.py`) use canned GraphQL answers.
+Every GraphQL field it asks for was checked by introspecting the running
+1.13.31 webserver.
