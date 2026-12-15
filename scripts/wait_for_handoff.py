@@ -19,7 +19,9 @@ import time
 import urllib.error
 import urllib.request
 
-STILL_GOING = {"Scheduled", "Pending", "Running"}  # wait for Completed, Paused or Failed
+# State types that mean "not settled yet". Types, not names: one type has several
+# names (a PENDING run can be called Pending or Submitting).
+STILL_GOING = {"SCHEDULED", "PENDING", "RUNNING"}  # wait for Completed, Paused or Failed
 
 NOT_FOUND = """
 No briefing run for {day} appeared within {timeout} seconds. Check, in order:
@@ -59,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         for run in runs:
             started_by_handoff = run["created"][:19] >= since[:19]
             if started_by_handoff and run["parameters"].get("day") == args.day:
-                if run["state_name"] in STILL_GOING and time.time() < deadline:
+                if run["state_type"] in STILL_GOING and time.time() < deadline:
                     break  # found, but not settled yet: look again in 5 seconds
                 print(
                     f"Handed off: flow run '{run['name']}' for {args.day} is {run['state_name']}."
