@@ -172,6 +172,7 @@ def main(argv: list[str]) -> None:
         hint(n, scenario)
     elif argv[0] == "solve":
         show(f"Scenario {n}: {scenario.title}", scenario.solution)
+        print(f"\nArea: {scenario.area}")  # kept out of the list: it gives the answer away
     elif argv[0] == "reset":
         shutil.rmtree(WORK / str(n), ignore_errors=True)
         print(f"Deleted {(WORK / str(n)).relative_to(ROOT)}")

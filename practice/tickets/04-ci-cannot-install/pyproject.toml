@@ -1,0 +1,40 @@
+[project]
+name = "dagster-builder"
+version = "0.1.0"
+description = "A small, plain-Dagster starter: seed files to Parquet to a DuckDB SQL view, with checks, partitions, a schedule and tests."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    # Bump every Dagster pin together (here, dev and deploy): the libraries
+    # (dagster-postgres) use 0.X.Y numbering for dagster 1.X.Y.
+    "dagster==1.13.31",
+    "duckdb>=1.5,<2",
+    "polars>=1.8",
+    # DuckDB hands query results to Polars (.pl()) through Arrow.
+    "pyarrow>=17",
+]
+
+[dependency-groups]
+dev = [
+    "dagster-dg-cli==1.13.31",
+    "dagster-webserver==1.13.31",
+    "pytest>=8.0",
+    "ruff>=0.7.0",
+]
+# What the container image in deploy/ adds to the runtime dependencies:
+# Postgres storage for the instance, the webserver for the UI container, and
+# dagster-k8s so the same image can run as a Kubernetes run pod (deploy/kubernetes).
+deploy = [
+    "dagster-k8s==0.29.31",
+    "dagster-postgres==0.29.30",
+    "dagster-webserver==1.13.31",
+]
+prefect = [
+    "prefect==3.9.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

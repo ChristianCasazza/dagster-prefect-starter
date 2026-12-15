@@ -32,6 +32,9 @@ class Scenario:
     # Needs the optional Prefect group (the copy's make targets install it).
     # Such scenarios may have no edit: the break is in how things are run.
     prefect: bool = False
+    # What the scenario is about. Shown by `solve` only: in the list it would
+    # give the answer away.
+    area: str = ""
 
 
 def shrink_countries_seed(tree: Path) -> None:
@@ -65,6 +68,7 @@ PREFECT_UP = [
 SCENARIOS = [
     Scenario(
         title="The code location does not load",
+        area="imports, code location",
         symptom="""
             Hi, after this morning's deploy the Dagster UI shows our code location
             in red and nothing can be launched. Nobody touched Dagster, we only
@@ -105,6 +109,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="A stray asset appears in group 'default'",
+        area="`deps=`, convention tests",
         symptom="""
             We noticed a new asset called "citys" in the asset graph, in a group
             called "default", with no description and a materialize button that
@@ -147,7 +152,8 @@ SCENARIOS = [
         """,
     ),
     Scenario(
-        title="A resource is missing",
+        title="The deploy fails at load after a tidy-up",
+        area="resource keys",
         symptom="""
             Our deploy failed at the "load definitions" step after someone tidied up
             src/starter/defs/resources.py ("the io manager already has the storage,
@@ -190,6 +196,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="Runs succeed but the Parquet files never appear",
+        area="IO manager",
         symptom="""
             Since yesterday's change to defs/resources.py the landing and clean
             steps of daily_refresh are green, but capital_cities fails, and
@@ -237,6 +244,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="Every day of the backfill writes 0 rows",
+        area="partition keys",
         symptom="""
             We changed our daily partitions to the compact key format (20261203)
             because that is what our upstream API uses. Now every day of the
@@ -287,6 +295,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The first day of a backfill fails in the key check",
+        area="checks on partitioned assets",
         symptom="""
             New environment, first backfill of temperatures: day 2026-12-03 lands
             and cleans fine, then the key check step fails with a FileNotFoundError
@@ -328,6 +337,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The daily job failed: is anything already written?",
+        area="blocking checks vs guards",
         symptom="""
             daily_refresh failed this morning with "1 blocking asset check failed".
             Our dashboard reads capital_cities and countries. Did bad data reach
@@ -377,6 +387,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The write guard did not stop a shrinking table",
+        area="instance history, `DAGSTER_HOME`",
         symptom="""
             Our countries table went from 14 rows yesterday to 2 rows today, and
             the run was green. Isn't the write guard supposed to refuse a table
@@ -428,6 +439,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The schedule runs every morning, but nothing updates",
+        area="job selections, schedules",
         symptom="""
             We turned daily_refresh_schedule on last week. The Runs page shows a
             daily_refresh run every morning, all green, but data/warehouse/ is
@@ -472,6 +484,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="Load is fine, every run fails on config",
+        area="`dg.EnvVar`, run environment",
         symptom="""
             We made the warehouse location configurable for our new server: the
             storage resource now reads WAREHOUSE_DIR. The deploy check passed, but
@@ -515,6 +528,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="Materializing one landing table is refused",
+        area="`can_subset`",
         symptom="""
             Since a refactor of seeds.py, clicking Materialize on cities_landing
             (with cities) fails before anything runs, with an error about selecting
@@ -559,6 +573,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The daily job fails in cities_by_continent",
+        area="partitioned assets in jobs",
         symptom="""
             We wanted cities_by_continent refreshed every day too, so we gave it the
             cadence=daily tag like the other tables. `dg check defs` is green, but
@@ -603,6 +618,7 @@ SCENARIOS = [
     # --- Prefect downstream of Dagster (the optional prefect group) --------
     Scenario(
         title="Dagster finished, but no briefing was ever made",
+        area="the handoff sensor's status",
         symptom="""
             Our Dagster run for 2026-12-03 is green and the Parquet file is there,
             but Prefect never ran the briefing: no flow run at all, nothing in the
@@ -652,6 +668,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="Prefect receives the event, but no flow run starts",
+        area="event triggers",
         symptom="""
             After a small refactor of serve.py, the briefing stopped running. The
             Dagster sensor says "Handed off to Prefect: 2026-12-03" and the Prefect
@@ -707,6 +724,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="Every briefing run sits in Late",
+        area="work pools and workers",
         symptom="""
             We moved the briefing from the served flow to the work pool
             (`make prefect-deploy`, then `make prefect-worker`, which a colleague
@@ -758,6 +776,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The flow ran, but the Prefect UI shows nothing",
+        area="`PREFECT_API_URL`, the temporary server",
         symptom="""
             I added a quick way to run the briefing by hand, straight from my
             shell: `uv run --group prefect python src/starter_prefect/briefing.py`.
@@ -817,6 +836,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The run is green, but nothing was delivered",
+        area="final state, unawaited futures",
         symptom="""
             To make the briefing faster we made delivery fire-and-forget (and
             dropped the retries, "the outbox never fails"). Today's run for
@@ -876,6 +896,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The briefing refuses a day: not published",
+        area="who builds and publishes the data",
         symptom="""
             I ran the briefing by hand for 2026-12-07 from the Prefect UI ("Run",
             day 2026-12-07). It failed at once with NotPublished. Is Prefect
@@ -925,6 +946,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="A briefing run hangs and never finishes",
+        area="pausing for approval",
         symptom="""
             The briefing for 2026-12-01 has been "running" for an hour. Its served
             process is alive and the logs stopped after "Pausing flow". Should we
@@ -970,6 +992,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The handoff sensor is on, but says Prefect is not configured",
+        area="the code server's environment",
         symptom="""
             We switched the handoff sensor on and materialized 2026-12-03. Every
             tick of temperatures_to_prefect is "Skipped" with "Prefect not
@@ -1014,6 +1037,7 @@ SCENARIOS = [
     ),
     Scenario(
         title="The briefing refuses a day that was fine yesterday",
+        area="a re-run whose check failed; the published record",
         symptom="""
             Yesterday the briefing for 2026-12-03 went out fine. This morning our
             source re-sent that day, Dagster re-ran it, and when we ran the

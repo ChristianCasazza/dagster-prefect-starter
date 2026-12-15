@@ -1,0 +1,5 @@
+2026-12-15 00:09:35 -0500 - dagster - ERROR - temperatures_daily - 5497c0a6-4a20-4d8f-b7b6-4eded296a18a - 3099352 - temperatures_landing - STEP_FAILURE - Execution of step "temperatures_landing" failed.
+2026-12-15 00:09:35 -0500 - dagster - ERROR - temperatures_daily - 5497c0a6-4a20-4d8f-b7b6-4eded296a18a - temperatures - Dependencies for step temperatures failed: ['temperatures_landing']. Not executing.
+2026-12-15 00:09:35 -0500 - dagster - ERROR - temperatures_daily - 5497c0a6-4a20-4d8f-b7b6-4eded296a18a - temperatures_temperatures_date_city_is_a_key - Dependencies for step temperatures_temperatures_date_city_is_a_key were not executed: ['temperatures']. Not executing.
+2026-12-15 00:09:35 -0500 - dagster - ERROR - temperatures_daily - 5497c0a6-4a20-4d8f-b7b6-4eded296a18a - temperatures_published - Dependencies for step temperatures_published were not executed: ['temperatures_temperatures_date_city_is_a_key', 'temperatures']. Not executing.
+2026-12-15 00:09:36 -0500 - dagster - ERROR - temperatures_daily - 5497c0a6-4a20-4d8f-b7b6-4eded296a18a - 3098198 - RUN_FAILURE - Execution of run for "temperatures_daily" failed. Steps failed: ['temperatures_landing'].

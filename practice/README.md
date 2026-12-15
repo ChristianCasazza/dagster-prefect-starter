@@ -10,7 +10,7 @@ never touched.
 make lab                           # list them (or: uv run python practice/lab.py list)
 make lab ARGS="start 4"            # copy to practice/.work/4/, break it, show the report
 make lab ARGS="hint 4"             # one more hint each time you ask
-make lab ARGS="solve 4"            # root cause, evidence, fix, lesson
+make lab ARGS="solve 4"            # root cause, evidence, fix, lesson, and the area it was about
 make lab ARGS="reset 4"            # delete practice/.work/4/
 ```
 
@@ -23,36 +23,36 @@ missing instance is the point). `make dev` works in a copy too, on a port
 that is not already in use: `make dev DEV_PORT=43150`. Fix the copy as you like;
 `reset` and `start` again to retry. `practice/.work/` is gitignored.
 
-| # | Scenario | Area |
-|---|---|---|
-| 1 | The code location does not load | imports, code location |
-| 2 | A stray asset appears in group 'default' | `deps=`, convention tests |
-| 3 | A resource is missing | resource keys |
-| 4 | Runs succeed but the Parquet files never appear | IO manager |
-| 5 | Every day of the backfill writes 0 rows | partition keys |
-| 6 | The first day of a backfill fails in the key check | checks on partitioned assets |
-| 7 | The daily job failed: is anything already written? | blocking checks vs guards |
-| 8 | The write guard did not stop a shrinking table | instance history, `DAGSTER_HOME` |
-| 9 | The schedule runs every morning, but nothing updates | job selections, schedules |
-| 10 | Load is fine, every run fails on config | `dg.EnvVar`, run environment |
-| 11 | Materializing one landing table is refused | `can_subset` |
-| 12 | The daily job fails in cities_by_continent | partitioned assets in jobs |
+| # | Scenario |
+|---|---|
+| 1 | The code location does not load |
+| 2 | A stray asset appears in group 'default' |
+| 3 | The deploy fails at load after a tidy-up |
+| 4 | Runs succeed but the Parquet files never appear |
+| 5 | Every day of the backfill writes 0 rows |
+| 6 | The first day of a backfill fails in the key check |
+| 7 | The daily job failed: is anything already written? |
+| 8 | The write guard did not stop a shrinking table |
+| 9 | The schedule runs every morning, but nothing updates |
+| 10 | Load is fine, every run fails on config |
+| 11 | Materializing one landing table is refused |
+| 12 | The daily job fails in cities_by_continent |
 
 Scenarios 13 to 21 need Prefect (marked `[Prefect]` by `make lab`).
 The copy's make targets install the optional `prefect` group into the copy's
 own `.venv`; without Prefect, the lab and its test work as before.
 
-| # | Scenario | Area |
-|---|---|---|
-| 13 | Dagster finished, but no briefing was ever made | the handoff sensor's status |
-| 14 | Prefect receives the event, but no flow run starts | event triggers |
-| 15 | Every briefing run sits in Late | work pools and workers |
-| 16 | The flow ran, but the Prefect UI shows nothing | `PREFECT_API_URL`, the temporary server |
-| 17 | The run is green, but nothing was delivered | final state, unawaited futures |
-| 18 | The briefing refuses a day: not published | who builds and publishes the data |
-| 19 | A briefing run hangs and never finishes | pausing for approval |
-| 20 | The handoff sensor is on, but says Prefect is not configured | the code server's environment |
-| 21 | The briefing refuses a day that was fine yesterday | a re-run whose check failed; the published record |
+| # | Scenario |
+|---|---|
+| 13 | Dagster finished, but no briefing was ever made |
+| 14 | Prefect receives the event, but no flow run starts |
+| 15 | Every briefing run sits in Late |
+| 16 | The flow ran, but the Prefect UI shows nothing |
+| 17 | The run is green, but nothing was delivered |
+| 18 | The briefing refuses a day: not published |
+| 19 | A briefing run hangs and never finishes |
+| 20 | The handoff sensor is on, but says Prefect is not configured |
+| 21 | The briefing refuses a day that was fine yesterday |
 
 **Running a Prefect scenario.** Each one runs a Prefect server, usually the
 served flow and Dagster, in up to three terminals inside the copy (`start` lists
@@ -87,10 +87,32 @@ Useful everywhere: read the last frame of a traceback first; read WARNING
 lines even when the run is green; `make check-defs` passing says the code
 *loads*, nothing about whether it *runs*.
 
+## Support tickets: diagnose by reading only
+
+`practice/tickets/` holds eight tickets as a customer would send them:
+partial information, their own theory (often wrong), something irrelevant
+that looks important, and the files they attached. Nothing to run: read,
+decide, and write the reply. `make tickets` lists them.
+
+Each folder has `ticket.md` (the message), the attachments (logs, config,
+command output), `reply.md` (empty: write your reply there) and
+`answer.md` (the diagnosis, the evidence line that proves it, the fix, and
+what to ask the customer when the evidence is not enough). Read
+`answer.md` only after writing `reply.md`. One ticket has no answer in its
+evidence at all: the right reply is the questions to ask.
+
+The attachments are real output: every problem was reproduced on a scratch
+copy of this project (dagster 1.13.31, prefect 3.9.8, uv) and the output
+saved, then trimmed (`[...]` marks lines, or the end of a line, cut out)
+and its paths replaced with `/srv/project`. `tests/test_tickets.py` checks that each folder is complete
+and that each `answer.md` quotes at least one line that really appears in
+its attachments.
+
 ## How it is built
 
 - `lab.py`: the command line (standard library only).
-- `scenarios.py`: one `Scenario` per problem: title, symptom, reproduce
+- `scenarios.py`: one `Scenario` per problem: title, area (printed by
+  `solve` only: in the list it would give the answer away), symptom, reproduce
   commands, the edit as `(file, old, new)` replacements (or a small function),
   hints, solution. An edit whose `old` text is not found exactly once makes
   `start` fail loudly instead of producing a scenario that does not break

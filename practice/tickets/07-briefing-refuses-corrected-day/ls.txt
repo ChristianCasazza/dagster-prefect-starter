@@ -1,0 +1,2 @@
+-rw-r--r-- 1 user user  212 2026-12-15_00:19 data/published/temperatures/2026-12-05.json
+-rw-r--r-- 1 user user 1571 2026-12-15_00:32 data/warehouse/temperatures/2026-12-05.parquet

@@ -1,0 +1,4 @@
+SUCCESS  __ASSET_JOB [2026-12-05]  (run cc41194c)
+  table  temperatures_landing             4 rows
+  table  temperatures                     4 rows
+  check  temperatures_date_city_is_a_key  passed

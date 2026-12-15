@@ -1,0 +1,13 @@
+00:32:30.122 | INFO    | Flow run 'inventive-seal' - Beginning flow run 'inventive-seal' for flow 'daily-temperature-briefing'
+00:32:30.128 | INFO    | Flow run 'inventive-seal' - View at http://127.0.0.1:47295/runs/flow-run/17ab29f7-805c-4737-808f-cb5875c76862
+00:32:30.157 | ERROR   | Task run 'load_day-875' - Task run failed with exception: NotPublished('temperatures 2026-12-05: /srv/project/data/warehouse/temperatures/2026-12-05.parquet changed after it was published (Dagster run 30852839-a049-4a2f-8a94-29adec105258). The newer file has not passed its check; look at the latest Dagster run for that day.')
+Traceback (most recent call last):
+[...]
+    raise NotPublished(
+    ...<3 lines>...
+    )
+starter.shared.NotPublished: temperatures 2026-12-05: /srv/project/data/warehouse/temperatures/2026-12-05.parquet changed after it was published (Dagster run 30852839-a049-4a2f-8a94-29adec105258). The newer file has not passed its check; look at the latest Dagster run for that day.
+[...]
+00:32:30.209 | INFO    | Flow run 'inventive-seal' - Running hook 'record_failure' in response to entering state 'Failed'
+00:32:30.211 | INFO    | Flow run 'inventive-seal' - Hook 'record_failure' finished running successfully
+00:32:30.298 | INFO    | Flow run 'inventive-seal' - Finished in state Failed('Flow run encountered an exception: NotPublished: temperatures 2026-12-05: /srv/project/data/warehouse/temperatures/2026-12-05.parquet changed after it was published (Dagster run 30852839-a049-4a2f-8a94-29adec105258). The newer file has not passed its check; look at the latest Dagster run for that day.')

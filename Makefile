@@ -1,6 +1,6 @@
 .PHONY: help install home dev check-defs data materialize backfill runs query test lint format clean-data \
 	deploy-env deploy-build deploy-up deploy-down deploy-clean deploy-ps deploy-logs deploy-psql \
-	deploy-run-daily deploy-run-day deploy-check lab \
+	deploy-run-daily deploy-run-day deploy-check lab tickets \
 	prefect-server prefect-serve prefect-deploy prefect-worker prefect-run prefect-approve \
 	prefect-runs prefect-forget prefect-check dev-handoff handoff-on handoff-off \
 	deploy-prefect-up deploy-prefect-down deploy-prefect-clean deploy-prefect-ps deploy-prefect-logs \
@@ -66,6 +66,7 @@ help:
 	@echo "make deploy-clean remove the containers and delete the stack's two volumes"
 	@echo ""
 	@echo "make lab          list the break-it lab scenarios (practice/README.md); then ARGS=\"start 1\""
+	@echo "make tickets      list the support tickets to diagnose by reading (practice/tickets/)"
 	@echo ""
 	@echo "Prefect downstream of Dagster (optional; the targets install the prefect group):"
 	@echo "make prefect-server  Prefect server + UI on http://localhost:$(LOCAL_PREFECT_PORT) (state in $(PREFECT_HOME))"
@@ -209,6 +210,12 @@ deploy-run-day: deploy-env
 # --- The break-it lab: practice/ -------------------------------------------
 lab:
 	uv run python practice/lab.py $(or $(ARGS),list)
+
+# Support tickets to diagnose by reading only: each folder's name and subject.
+tickets:
+	@for t in practice/tickets/*/; do \
+		printf '%-38s %s\n' "$$(basename $$t)" "$$(head -1 $$t/ticket.md | sed 's/^# //')"; \
+	done
 
 # --- Prefect downstream of Dagster: src/starter_prefect/, prefect.yaml ------
 # Every Prefect command gets PREFECT_API_URL explicitly. Without it, Prefect 3

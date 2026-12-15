@@ -1,0 +1,16 @@
+locations: starter.definitions loaded
+daemons heartbeating: 0
+runs in the last 24h: SUCCESS 14
+schedule daily_refresh_schedule           STOPPED ticks 0, failed 0
+schedule temperatures_daily_schedule      RUNNING ticks 0, failed 0
+sensor   failed_runs_to_file              STOPPED ticks 0, failed 0
+sensor   serving_automation_sensor        STOPPED ticks 0, failed 0
+sensor   temperatures_to_prefect          STOPPED ticks 0, failed 0
+PROBLEM daemon SENSOR: no heartbeat recorded
+PROBLEM daemon BACKFILL: no heartbeat recorded
+PROBLEM daemon SCHEDULER: no heartbeat recorded
+PROBLEM daemon QUEUED_RUN_COORDINATOR: no heartbeat recorded
+PROBLEM daemon ASSET: no heartbeat recorded
+PROBLEM daemon FRESHNESS_DAEMON: no heartbeat recorded
+WARNING schedule temperatures_daily_schedule: RUNNING but no tick in the last 24h
+UNHEALTHY

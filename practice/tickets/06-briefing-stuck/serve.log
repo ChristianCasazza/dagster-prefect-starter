@@ -1,0 +1,13 @@
+Your flow 'daily-temperature-briefing' is being served and polling for scheduled runs!
+[...]
+00:32:52.821 | INFO    | Flow run 'stoic-seal' - Beginning flow run 'stoic-seal' for flow 'daily-temperature-briefing'
+00:32:52.827 | INFO    | Flow run 'stoic-seal' - View at http://127.0.0.1:47295/runs/flow-run/f061ea4d-3b06-4e00-8fa9-c0d0f4b1cb5a
+00:32:52.856 | INFO    | Task run 'load_day-92e' - 2026-12-01: 4 rows, published by Dagster run f396f801-b985-4937-b91a-689d9b406da6
+00:32:52.870 | INFO    | Task run 'load_day-92e' - Finished in state Completed()
+00:32:52.899 | INFO    | Task run 'assess_city-74e' - Finished in state Completed()
+00:32:52.908 | INFO    | Task run 'assess_city-865' - Finished in state Completed()
+00:32:52.909 | INFO    | Task run 'assess_city-c39' - Finished in state Completed()
+00:32:52.913 | INFO    | Task run 'assess_city-1b7' - Finished in state Completed()
+00:32:52.917 | INFO    | Flow run 'stoic-seal' - 2026-12-01: 4 cities, 1 flagged
+00:32:52.918 | INFO    | Flow run 'stoic-seal' - Unusual readings: frost: minimum -1.2 C is below 0.0 C
+00:32:52.919 | INFO    | Flow run 'stoic-seal' - Pausing flow, execution will continue when this flow run is resumed.

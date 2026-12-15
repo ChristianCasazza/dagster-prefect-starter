@@ -80,7 +80,8 @@ an automation sensor. Start with [`src/starter/README.md`](src/starter/README.md
 project as four containers (Postgres, code server, webserver, daemon) and
 `make deploy-check` verifies any deployment, `make dev` included. Then
 practise: `make lab` lists twenty-one broken copies of this project to
-diagnose, each with a customer's message, hints and the answer. See
+diagnose, each with a customer's message, hints and the answer, and
+`make tickets` lists eight support tickets to diagnose by reading alone. See
 [`deploy/README.md`](deploy/README.md) and
 [`practice/README.md`](practice/README.md).
 

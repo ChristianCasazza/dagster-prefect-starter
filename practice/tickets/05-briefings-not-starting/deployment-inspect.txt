@@ -1,0 +1,79 @@
+{
+    'id': 'd2406404-5b18-4e40-9503-2c3a1dbf8f4e',
+    'created': '2026-12-15T05:33:52.029497Z',
+    'updated': '2026-12-15T05:33:52.026074Z',
+    'name': 'worker',
+    'version': 'b2b04f67',
+    'version_id': None,
+    'version_info': None,
+    'branch': None,
+    'base': None,
+    'root': None,
+    'description': 'Daily temperature briefing, started by the Dagster handoff event.',
+    'flow_id': '1fa0fc41-1d48-4b69-acd5-5fabf550e661',
+    'concurrency_limit': None,
+    'global_concurrency_limit': None,
+    'concurrency_options': None,
+    'paused': False,
+    'schedules': [],
+    'job_variables': {},
+    'parameters': {},
+    'pull_steps': [{'prefect.deployments.steps.set_working_directory': {'directory': '{{ $PREFECT_PROJECT_DIR }}'}}],
+    'tags': [],
+    'labels': {'prefect.flow.id': '1fa0fc41-1d48-4b69-acd5-5fabf550e661'},
+    'work_queue_name': 'default',
+    'last_polled': None,
+    'parameter_openapi_schema': {
+        'title': 'Parameters',
+        'type': 'object',
+        'properties': {
+            'day': {'format': 'date', 'position': 0, 'title': 'day', 'type': 'string'},
+            'require_approval': {'default': True, 'position': 1, 'title': 'require_approval', 'type': 'boolean'},
+            'fail_first_delivery': {'default': False, 'position': 2, 'title': 'fail_first_delivery', 'type': 'boolean'}
+        },
+        'required': ['day']
+    },
+    'path': None,
+    'entrypoint': 'src/starter_prefect/briefing.py:temperature_briefing',
+    'storage_document_id': None,
+    'infrastructure_document_id': None,
+    'created_by': None,
+    'updated_by': None,
+    'work_queue_id': '5873e57b-eeea-441f-b64c-057efeb4d0f2',
+    'enforce_parameter_schema': True,
+    'work_pool_name': 'briefings',
+    'status': 'NOT_READY',
+    'automations': [
+        {
+            'name': 'worker-briefing-on-dagster-handoff',
+            'description': '',
+            'enabled': True,
+            'tags': [],
+            'trigger': {
+                'type': 'event',
+                'match': {'prefect.resource.id': 'dagster.asset.temperatures'},
+                'match_related': {},
+                'after': set(),
+                'expect': {'dagster.temperatures.day_ready'},
+                'for_each': set(),
+                'posture': Posture.Reactive,
+                'threshold': 1,
+                'within': datetime.timedelta(0)
+            },
+            'actions': [
+                {
+                    'type': 'run-deployment',
+                    'source': 'selected',
+                    'deployment_id': UUID('d2406404-5b18-4e40-9503-2c3a1dbf8f4e'),
+                    'parameters': {'day': '{{ event.payload.day }}'},
+                    'job_variables': None,
+                    'schedule_after': datetime.timedelta(0)
+                }
+            ],
+            'actions_on_trigger': [],
+            'actions_on_resolve': [],
+            'owner_resource': None,
+            'id': UUID('ca771f79-2949-4135-8e6c-bbb3c695fc83')
+        }
+    ]
+}

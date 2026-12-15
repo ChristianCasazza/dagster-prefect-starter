@@ -1,0 +1,10 @@
+==> temperatures_daily, day 2026-12-08
+Traceback (most recent call last):
+[...]
+  File "/srv/project/.venv/lib/python3.13/site-packages/dagster/_core/definitions/partitions/definition/partitions_definition.py", line 177, in validate_partition_key
+    raise DagsterUnknownPartitionError(
+        f"Could not find a partition with key `{partition_key}`."
+    )
+dagster._core.errors.DagsterUnknownPartitionError: Could not find a partition with key `2026-12-08`.
+No matching run in this Dagster instance yet.
+make: *** [Makefile:127: backfill] Error 1

@@ -1,0 +1,5 @@
+2026-12-15 00:28:26 -0500 - dagster - DEBUG - temperatures_daily - 0774ed9f-fb86-4fcb-891c-de9ab3ab5542 - 3207831 - RUN_START - Started execution of run for "temperatures_daily".
+[...]
+2026-12-15 00:28:27 -0500 - dagster - WARNING - temperatures_daily - 0774ed9f-fb86-4fcb-891c-de9ab3ab5542 - temperatures_landing - temperatures_landing [2026-12-03]: shrink check skipped: this Dagster instance is temporary (DAGSTER_HOME is not set), so it has no earlier row count to compare with
+[...]
+2026-12-15 00:28:29 -0500 - dagster - WARNING - temperatures_daily - 0774ed9f-fb86-4fcb-891c-de9ab3ab5542 - temperatures - temperatures [2026-12-03]: shrink check skipped: this Dagster instance is temporary (DAGSTER_HOME is not set), so it has no earlier row count to compare with

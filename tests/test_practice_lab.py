@@ -74,3 +74,17 @@ def test_a_stale_edit_is_refused(pristine, tmp_path):
     )
     with pytest.raises(EditDoesNotApply, match="found it 0 times"):
         lab.apply_edits(stale, pristine)
+
+
+def test_the_list_does_not_give_the_answer_away(capsys):
+    """What a scenario is about is shown by `solve` only, not by `list` or the README."""
+    lab.main(["list"])
+    listing = capsys.readouterr().out
+    readme = (lab.ROOT / "practice" / "README.md").read_text()
+    assert "| Area |" not in readme
+    for scenario in SCENARIOS:
+        assert scenario.area, scenario.title
+        assert scenario.area not in listing, scenario.area
+        assert f"| {scenario.area} |" not in readme, scenario.area
+    lab.main(["solve", "3"])
+    assert f"Area: {SCENARIOS[2].area}" in capsys.readouterr().out

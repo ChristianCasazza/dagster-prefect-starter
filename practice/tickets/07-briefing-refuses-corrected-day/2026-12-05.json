@@ -1,0 +1,7 @@
+{
+  "asset": "temperatures",
+  "partition": "2026-12-05",
+  "sha256": "a9664584f3c688aa9af567e4b67faa047c2e9054f57aa6540efd442c843de094",
+  "rows": 4,
+  "dagster_run_id": "30852839-a049-4a2f-8a94-29adec105258"
+}

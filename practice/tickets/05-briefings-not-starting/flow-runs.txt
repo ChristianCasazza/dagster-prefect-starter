@@ -1,0 +1,8 @@
+                                                     Flow Runs                                                     
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━┓
+┃                                   ID ┃ Flow                       ┃ Name           ┃ State     ┃ When           ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━┩
+│ 7fa7d60e-efec-4f21-bd96-700647d2dc43 │ daily-temperature-briefing │ white-tiger    │ SCHEDULED │ 22 seconds ago │
+│ f061ea4d-3b06-4e00-8fa9-c0d0f4b1cb5a │ daily-temperature-briefing │ stoic-seal     │ CANCELLED │ 54 seconds ago │
+│ 17ab29f7-805c-4737-808f-cb5875c76862 │ daily-temperature-briefing │ inventive-seal │ FAILED    │ 2 minutes ago  │
+└──────────────────────────────────────┴────────────────────────────┴────────────────┴───────────┴────────────────┘

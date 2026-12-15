@@ -1,0 +1,3 @@
+Work pool 'briefings-dev' does not exist and no worker type was provided. 
+Starting a process worker...
+Worker 'ProcessWorker c9f22591-a24f-4967-981e-05524e400bf3' started!

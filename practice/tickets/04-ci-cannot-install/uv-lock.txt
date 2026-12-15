@@ -1,0 +1,16 @@
+Using CPython 3.13.11
+  × No solution found when resolving dependencies for split (markers:
+  │ python_full_version >= '3.15' and platform_python_implementation !=
+  │ 'PyPy'):
+  ╰─▶ Because dagster-postgres==0.29.30 depends on dagster==1.13.30 and
+      dagster-builder:deploy depends on dagster-postgres==0.29.30, we can
+      conclude that dagster-builder:deploy depends on dagster==1.13.30.
+      And because your project depends on dagster==1.13.31, we can conclude
+      that your project and dagster-builder:deploy are incompatible.
+      And because your project requires your project and
+      dagster-builder:deploy, we can conclude that your project's requirements
+      are unsatisfiable.
+
+      hint: While the active Python version is 3.13, the resolution failed for
+      other Python versions supported by your project. Consider limiting your
+      project's supported Python versions using `requires-python`.

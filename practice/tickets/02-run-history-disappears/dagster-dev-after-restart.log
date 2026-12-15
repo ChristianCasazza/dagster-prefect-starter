@@ -1,0 +1,6 @@
+All component YAML validated successfully.
+2026-12-15 00:28:09 -0500 - dagster - INFO - Using temporary directory /srv/project/.tmp_dagster_home_67uqw_hy for storage. This will be removed when dagster dev exits.
+2026-12-15 00:28:09 -0500 - dagster - INFO - To persist information across sessions, set the environment variable DAGSTER_HOME to a directory to use.
+2026-12-15 00:28:10 -0500 - dagster - INFO - Launching Dagster services...
+2026-12-15 00:28:13 -0500 - dagster.daemon - INFO - Instance is configured with the following daemons: ['AssetDaemon', 'BackfillDaemon', 'FreshnessDaemon', 'QueuedRunCoordinatorDaemon', 'SchedulerDaemon', 'SensorDaemon']
+2026-12-15 00:28:14 -0500 - dagster-webserver - INFO - Serving dagster-webserver on http://127.0.0.1:47291 in process 3206691

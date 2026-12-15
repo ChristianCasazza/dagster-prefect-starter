@@ -1,0 +1,7 @@
+Repository __repository__
+*************************
+Schedule: daily_refresh_schedule [STOPPED]
+Cron Schedule: 0 6 * * *
+***********************************************
+Schedule: temperatures_daily_schedule [RUNNING]
+Cron Schedule: 0 7 * * *

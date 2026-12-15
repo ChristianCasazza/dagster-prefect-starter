@@ -1,0 +1,7 @@
+prefect server: 3.9.8
+deployment: READY, pool none
+handoff events in the last 24h: 0
+flow runs in the last 24h: Failed 1, Paused 1
+PROBLEM run failed: inventive-seal [2026-12-05] (17ab29f7)
+WARNING run Paused, waiting for approval: stoic-seal [2026-12-01] (f061ea4d)
+UNHEALTHY

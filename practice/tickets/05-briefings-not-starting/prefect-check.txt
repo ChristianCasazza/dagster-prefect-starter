@@ -1,0 +1,8 @@
+prefect server: 3.9.8
+deployment: NOT_READY, pool briefings
+handoff events in the last 24h: 0
+flow runs in the last 24h: Late 1
+PROBLEM deployment daily-temperature-briefing/worker is NOT_READY: no served process or worker has polled it since ever
+PROBLEM no ONLINE worker in pool briefings
+PROBLEM run Late for 21s: white-tiger [2026-12-03]: nothing is picking it up
+UNHEALTHY

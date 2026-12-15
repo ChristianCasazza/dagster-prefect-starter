@@ -96,7 +96,7 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | `scripts/run_summary.py` | Prints what a run did; `dg launch` itself prints nothing |
 | `deploy/` | Container stack (`compose.yaml`, `Dockerfile`, `dagster.yaml`, `workspace.yaml`), `compose.prefect.yaml`, health checks `check.py` and `check_prefect.py`, `sensor.py` (start/stop a sensor over the API; stop looks up the sensor's state id first) |
 | `deploy/systemd/`, `deploy/kubernetes/` | Unit templates; Helm values |
-| `practice/` | The break-it lab: `lab.py`, `scenarios.py` (21 scenarios) |
+| `practice/` | The break-it lab: `lab.py`, `scenarios.py` (21 scenarios; each has an `area`, printed by `solve` only). `tickets/`: 8 support tickets to diagnose by reading (`ticket.md`, real attached output, `reply.md` left empty for the owner, `answer.md`) |
 | `docs/guide/` | The concept guide, a static page; excerpts marked `data-source="<file>"` are tested against that file |
 | `.github/workflows/ci.yml` | Lint, check-defs, tests without and with Prefect; on pull requests and by hand only. Never run |
 | `.agents/skills/asset-builder/` | Step-by-step for adding a dataset, check, partition, schedule or resource |
@@ -109,7 +109,7 @@ starter people read end to end.
 ```bash
 make install      # deps, a local Dagster instance, .env with an absolute DAGSTER_HOME
 make check-defs   # "All definitions loaded successfully."
-make test         # 97 passed with the prefect group; without it the Prefect tests skip
+make test         # 108 passed with the prefect group; without it the Prefect tests skip
 make data         # build every table (14 runs, about 2 minutes); a summary per run
 make runs         # recent runs and their status
 ```
@@ -134,6 +134,7 @@ order of the table in section 3.
 | Container stack | `make deploy-up` (UI on port 43117), `deploy-ps`, `deploy-logs SERVICE=daemon`, `deploy-check`, `deploy-down`, `deploy-clean` |
 | Health check against `make dev` | `make deploy-check CHECK_URL=http://127.0.0.1:3000` |
 | Break-it lab | `make lab` (lists them), `make lab ARGS="start 3"`, then `hint 3`, `solve 3`, `reset 3` |
+| Support tickets (read only) | `make tickets` lists `practice/tickets/` |
 | Prefect server + flow | `make prefect-server` (UI on port 47231), `make prefect-serve` |
 | Run the flow by hand | `make prefect-run DAY=2026-12-04`, `make prefect-runs`, `make prefect-approve RUN=<id>` |
 | Automatic handoff | `make dev-handoff`, `make handoff-on`, then build a day |
@@ -154,7 +155,8 @@ Use `uv`, never pip or poetry. Run everything from the repository root.
 | A resource | Class in `resources.py`, registered in `defs/resources.py` | Tests swap it for a temporary one |
 | An action on finished data | A flow in `src/starter_prefect/` | Reads only through `starter.shared.read_published`, writes under `actions_root()` |
 | A deployment change | `deploy/` | Never put deployment code in `src/` |
-| A practice scenario | One `Scenario` in `practice/scenarios.py` | Reproduce it for real; quote the real output |
+| A practice scenario | One `Scenario` in `practice/scenarios.py` | Reproduce it for real; quote the real output; set `area` (never shown by `list`) |
+| A support ticket | A folder in `practice/tickets/` | Reproduce in a scratch copy, save the real output (trim, scrub paths, never invent); `answer.md` quotes it; never write `reply.md` |
 
 The `asset-builder` skill has the step-by-step for the Dagster rows.
 
@@ -168,7 +170,8 @@ The `asset-builder` skill has the step-by-step for the Dagster rows.
 | `test_published.py` | A day is published only after its check passed in the same run; `read_published` refuses a missing record or a changed file |
 | `test_prefect_briefing.py` | The flow, and its `on_failure` hook (a Failed run writes a line, a Cancelled one does not). Skipped when Prefect is not installed |
 | `test_deploy_check.py`, `test_deploy_check_prefect.py` | The health checks' logic, with canned answers |
-| `test_practice_lab.py` | Every lab scenario's edit still applies to the current tree; without `.git` the lab copies the same files |
+| `test_practice_lab.py` | Every lab scenario's edit still applies to the current tree; without `.git` the lab copies the same files; `list` and the README do not show the area |
+| `test_tickets.py` | Every ticket folder has `ticket.md`, `answer.md`, `reply.md` and attachments; each answer quotes a line that is really in its attachments |
 | `test_guide_excerpts.py` | Every guide excerpt marked `data-source` still appears in its file (`...` lines mark omissions) |
 
 Tests use the seeds and temporary folders: no network, no running server.
