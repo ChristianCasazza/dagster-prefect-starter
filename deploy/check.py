@@ -85,9 +85,11 @@ def summarize(data: dict, hours: float, now: float, max_heartbeat_age: float = 1
     for d in data["instance"]["daemonHealth"]["allDaemonStatuses"]:
         # Dagster calls a daemon healthy for 30 minutes after its last heartbeat;
         # it beats every 30 s, so an older heartbeat means it is not running.
-        age = now - (d["lastHeartbeatTime"] or 0)
+        beat = d["lastHeartbeatTime"]  # None: no daemon has beaten since the instance was made
+        age = now - (beat or 0)
         if d["required"] and (not d["healthy"] or age > max_heartbeat_age):
-            problems.append(f"daemon {d['daemonType']}: last heartbeat {age:.0f}s ago")
+            last = f"last heartbeat {age:.0f}s ago" if beat else "no heartbeat recorded"
+            problems.append(f"daemon {d['daemonType']}: {last}")
         elif d["required"]:
             daemons_ok += 1
 

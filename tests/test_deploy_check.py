@@ -81,6 +81,14 @@ def test_stale_heartbeat_is_a_problem_even_when_dagster_says_healthy():
     assert result["daemons_ok"] == 0
 
 
+def test_no_heartbeat_at_all_says_so():
+    data = answer()
+    for daemon in data["instance"]["daemonHealth"]["allDaemonStatuses"]:
+        daemon.update(healthy=False, lastHeartbeatTime=None)
+    result = check.summarize(data, 24, NOW)
+    assert "daemon SCHEDULER: no heartbeat recorded" in result["problems"]
+
+
 def test_failed_run_lists_job_and_partition():
     runs = [run("FAILURE", "temperatures_daily", "2026-12-03"), run("QUEUED")]
     result = check.summarize(answer(runs=runs), 24, NOW)
