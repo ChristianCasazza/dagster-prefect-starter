@@ -95,8 +95,9 @@ the same run; this holds however the flow is started. See
 
 - **Run for real:** the local pipeline and the test suite (with and without
   the Prefect group); the container stack on rootless podman with
-  podman-compose (before the publish step was added, not since); the
-  Prefect handoff by the served flow, the work pool and the combined stack;
+  podman-compose, with and without Prefect (again on 2026-12-15, with the
+  publish step); the Prefect handoff by the served flow, the work pool and
+  the combined stack;
   all 21 lab scenarios; `make install` and `make test` in a copy made with
   `git archive` (no `.git`, as from a ZIP download).
 - **Validated, not installed:** the systemd units (`systemd-analyze verify`,

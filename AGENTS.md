@@ -272,8 +272,9 @@ Say so plainly when you rely on the second group.
 
 - **Run for real:** the local pipeline; the container stack on rootless
   podman with podman-compose; the handoff by the serve path, the work-pool
-  path and the combined stack (the stack before the publish step was
-  added); all 21 lab scenarios (8, 12, 13, 18 and 21 again after the
+  path and the combined stack (the stack again on 2026-12-15 with the
+  publish step, from a fresh clone; its break-it cases not repeated); all
+  21 lab scenarios (8, 12, 13, 18 and 21 again after the
   publish step and the guard change); `make install` + `make test` in a
   `git archive` copy (no `.git`).
 - **Validated, not installed:** the systemd units (`systemd-analyze verify`,

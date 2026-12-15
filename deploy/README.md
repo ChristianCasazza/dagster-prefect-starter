@@ -143,17 +143,25 @@ heartbeats, runs in the window by status (failed ones with job and
 partition), schedule/sensor ticks in the window (failed ticks; RUNNING ones
 with no tick), and which schedules/sensors are RUNNING or STOPPED. Exit 0:
 no problem; 1: problems; 3: the webserver did not answer. Real output, the
-healthy stack:
+healthy stack after `make deploy-run-daily` and `make deploy-run-day
+DAY=2026-12-03` (recorded 2026-12-15):
 
 ```
 locations: dagster_builder loaded
 daemons heartbeating: 7
-runs in the last 24h: SUCCESS 3
-schedule daily_refresh_schedule           RUNNING ticks 1, failed 0
+runs in the last 24h: SUCCESS 2
+schedule daily_refresh_schedule           STOPPED ticks 0, failed 0
 schedule temperatures_daily_schedule      STOPPED ticks 0, failed 0
-sensor   serving_automation_sensor        RUNNING ticks 6, failed 0
+sensor   failed_runs_to_file              STOPPED ticks 0, failed 0
+sensor   serving_automation_sensor        STOPPED ticks 0, failed 0
+sensor   temperatures_to_prefect          STOPPED ticks 0, failed 0
 OK
 ```
+
+The day's run had four steps, all SUCCESS: `temperatures_landing`,
+`temperatures`, the key check, and `temperatures_published` (its
+materialization for 2026-12-03 carries `dagster/row_count` 4 and the
+file's `sha256`; read from the webserver's GraphQL API).
 
 Two details it handles that the UI does not make obvious:
 
@@ -356,11 +364,18 @@ prefect-server: trigger matches -> creates a flow run of daily-temperature-brief
 prefect-flows polls, starts the run: reads /opt/dagster/data (ro), writes /opt/dagster/actions
 ```
 
-Real output after `make deploy-run-day DAY=2026-12-03` with the sensor on
-(recorded before `temperatures_published` was added; the container stack
-has not been run since that change):
+Real output of `make deploy-prefect-check` after `make deploy-prefect-up`,
+`make handoff-on SENSOR_URL=http://127.0.0.1:43117` and `make deploy-run-day
+DAY=2026-12-03` (recorded 2026-12-15, from a fresh clone):
 
 ```
+locations: dagster_builder loaded
+daemons heartbeating: 7
+runs in the last 24h: SUCCESS 3
+schedule daily_refresh_schedule           STOPPED ticks 0, failed 0
+schedule temperatures_daily_schedule      STOPPED ticks 0, failed 0
+sensor   failed_runs_to_file              STOPPED ticks 0, failed 0
+sensor   serving_automation_sensor        STOPPED ticks 0, failed 0
 sensor   temperatures_to_prefect          RUNNING ticks 2, failed 0
 OK
 
@@ -369,6 +384,18 @@ deployment: READY, pool none
 handoff events in the last 24h: 1
 flow runs in the last 24h: Completed 1
 OK
+```
+
+On the way, `make deploy-logs SERVICE=usercode` showed the sensor's
+`2026-12-03: sent event dagster.temperatures.day_ready`, and
+`make deploy-prefect-logs SERVICE=prefect-flows` the flow reading the day
+that run had just published:
+
+```
+Task run 'load_day-47f' - 2026-12-03: 4 rows, published by Dagster run cae984a2-e5e7-4b12-b029-1fa3645e7b52
+Flow run 'myrtle-lorikeet' - 2026-12-03: 4 cities, 0 flagged
+Task run 'deliver-281' - Finished in state Completed()
+Flow run 'myrtle-lorikeet' - Finished in state Completed()
 ```
 
 `check_prefect.py` (standard library) asks the Prefect REST API for: the
@@ -489,3 +516,13 @@ above were caused on that stack (the others locally and in the lab), and `make d
 volumes and network; the other containers on the machine were unchanged.
 Every REST path `check_prefect.py` uses was called against the running
 3.9.8 server.
+
+Run again on 2026-12-15, after `temperatures_published` and the run-failure
+sensor were added, from a fresh clone and with this repository's make
+targets only: `deploy-up`, `deploy-ps`, `deploy-check`, `deploy-run-daily`,
+`deploy-run-day`, `deploy-logs`, then `deploy-prefect-up`, `handoff-on`,
+`deploy-run-day`, `deploy-prefect-check`, `deploy-prefect-logs` (outputs
+above), then `deploy-prefect-clean` and `deploy-clean`. Afterwards no
+container, volume or network named `dagster_builder_deploy*` remained and
+nothing listened on 43117 or 47232. The break-it cases above were not
+repeated.
