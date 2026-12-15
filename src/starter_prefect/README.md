@@ -77,9 +77,8 @@ the flow is started (by the event, by hand, or by a Prefect schedule).
 ```bash
 make prefect-server       # terminal 1: Prefect API and UI on http://localhost:47231
 make prefect-serve        # terminal 2: the served flow and its event trigger
-make dev-handoff          # terminal 3: make dev, with the sensor pointed at Prefect
-make handoff-on           # switch the sensor on (it ships STOPPED)
-make backfill DAYS=2026-12-03   # build, check and publish a day: the briefing follows
+make dev                  # terminal 3: the Dagster UI (it knows where Prefect is)
+make handoff-demo         # switch the sensor on, build one day, wait for its briefing
 ```
 
 | Target | What it does |
@@ -87,7 +86,8 @@ make backfill DAYS=2026-12-03   # build, check and publish a day: the briefing f
 | `make prefect-server` | Prefect API and UI on `http://localhost:47231` (listens where `make dev` does); its database and home in `data/prefect_home` |
 | `make prefect-serve` | the simple way: one process registers the deployment with its trigger and runs the flow |
 | `make prefect-deploy` / `make prefect-worker` | the second way: process work pool `briefings`, `prefect.yaml`, a worker |
-| `make dev-handoff`, then `make handoff-on` | `make dev` with the sensor pointed at Prefect, then switch the sensor on |
+| `make handoff-demo` | the automatic handoff in one command: `make handoff-on`, `make backfill DAYS=$(DAY)`, then wait for the briefing run |
+| `make handoff-on` / `make handoff-off` | `make dev` points the sensor at Prefect; then switch the sensor on |
 | `make prefect-run DAY=...` / `prefect-runs` / `prefect-approve RUN=<id>` | a run by hand (still only for a published day), recent runs, answer a paused run |
 | `make prefect-check` | the Prefect side of the handoff (`scripts/check_prefect.py`) |
 | `make prefect-forget DEPLOYMENT=served` | delete a deployment and its trigger (deleting only the deployment leaves the trigger) |

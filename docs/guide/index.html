@@ -795,7 +795,7 @@ def test_default_io_manager_writes_parquet(defs):
       <p class="lede">Dagster owns the data: it builds and guards the curated tables. Prefect owns the actions downstream of that data. If the output is a dataset others will query, it is a Dagster asset; if the output is an action in the world (a message, a report sent, a call to someone's API), it is a Prefect flow. Neither replaces the other here.</p>
       <div class="split">
         <div class="card"><h3>In the starter</h3><p>Prefect reads only days Dagster has published; a day is published only after its check passed in the same run; this holds however the flow is started. The last asset of <code>temperatures_daily</code>, <code>temperatures_published</code>, runs after the blocking key check and writes <code>data/published/temperatures/&lt;day&gt;.json</code> with a fingerprint of the checked file. The sensor <code>temperatures_to_prefect</code> (STOPPED by default) sends the event <code>dagster.temperatures.day_ready</code> for each newly published day. A Prefect deployment triggered by it runs the briefing flow for that day: read the published day, one task per city, pause for a person if a reading is unusual, write a briefing, deliver it with retries. Prefect never writes into <code>data/warehouse/</code>.</p></div>
-        <div class="card"><h3>Install and run</h3><p>Optional: <code>uv sync --group prefect</code> (Prefect 3.9.8 resolves next to Dagster 1.13.31 in one environment). <code>make prefect-server</code>, <code>make prefect-serve</code>, <code>make dev-handoff</code>, <code>make handoff-on</code>, then <code>make backfill DAYS=2026-12-03</code>. <code>make prefect-check</code> verifies the Prefect side.</p></div>
+        <div class="card"><h3>Install and run</h3><p>Optional: <code>uv sync --group prefect</code> (Prefect 3.9.8 resolves next to Dagster 1.13.31 in one environment). <code>make prefect-server</code>, <code>make prefect-serve</code>, <code>make dev</code>, then <code>make handoff-demo</code>. <code>make prefect-check</code> verifies the Prefect side.</p></div>
       </div>
       <figure class="code"><figcaption><span>src/starter_prefect/briefing.py, shortened and rejoined: not a verbatim copy</span></figcaption>
 <pre>@flow(name="daily-temperature-briefing", log_prints=True)
@@ -862,7 +862,7 @@ def temperature_briefing(day: date, require_approval: bool = True, fail_first_de
     </div>
     <aside>
       <h4>Run it</h4>
-      <ul><li><code>make prefect-server</code>, <code>make prefect-serve</code></li><li><code>make dev-handoff</code>, <code>make handoff-on</code></li><li><code>make prefect-deploy</code>, <code>make prefect-worker</code> (work pool)</li><li><code>make prefect-check</code></li></ul>
+      <ul><li><code>make prefect-server</code>, <code>make prefect-serve</code></li><li><code>make dev</code>, <code>make handoff-demo</code></li><li><code>make prefect-deploy</code>, <code>make prefect-worker</code> (work pool)</li><li><code>make prefect-check</code></li></ul>
       <h4>Common mistakes</h4>
       <ul><li>No <code>PREFECT_API_URL</code>: the client starts a temporary server and the run never shows in your UI.</li><li>A submitted future nobody waits on: the task fails, the flow is Completed.</li><li>Serving and deploying the same flow with the same trigger: one event, two runs.</li><li>Deleting a deployment but not its trigger: every event then fails the trigger's action.</li><li>Taking a Paused run for a hang and restarting the process: it ends Crashed.</li></ul>
       <h4>Files</h4>

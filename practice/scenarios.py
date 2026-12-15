@@ -61,7 +61,7 @@ def add_resent_temperatures(tree: Path) -> None:
 PREFECT_UP = [
     "make prefect-server                        # terminal 1: Prefect API and UI",
     "make prefect-serve                         # terminal 2: the served briefing flow",
-    "make dev-handoff                           # terminal 3: Dagster, sensor configured",
+    "make dev                                   # terminal 3: Dagster, sensor configured",
 ]
 
 
@@ -734,7 +734,7 @@ SCENARIOS = [
         """,
         reproduce=[
             "make prefect-server                        # terminal 1",
-            "make dev-handoff                           # terminal 2",
+            "make dev                                   # terminal 2",
             "make prefect-deploy",
             "make prefect-worker                        # terminal 3",
             "make handoff-on",
@@ -1002,7 +1002,7 @@ SCENARIOS = [
         reproduce=[
             "make prefect-server                        # terminal 1",
             "make prefect-serve                         # terminal 2",
-            "make dev                                   # terminal 3",
+            "uv run dg dev --port 47252                 # terminal 3: started without make",
             "make handoff-on",
             "make backfill DAYS=2026-12-03",
             "make check",
@@ -1010,12 +1010,12 @@ SCENARIOS = [
         edits=[],
         hints=[
             "The sensor runs in a Dagster process. Which one, and with which environment?",
-            "What is the difference between `make dev` and `make dev-handoff`?",
+            "What does `make dev` pass to Dagster that `uv run dg dev` does not?",
             "The skip message names the variable.",
         ],
         solution="""
             Root cause: PREFECT_API_URL is not set in the process that evaluates
-            the sensor (the code server `make dev` starts). The sensor reads it on
+            the sensor (the code server `uv run dg dev` starts). The sensor reads it on
             every tick and skips without it, by design, so the code location keeps
             loading where Prefect is not set up.
 
@@ -1024,7 +1024,7 @@ SCENARIOS = [
               location runs. Nothing handed off; new days wait until it is set.
             `make check` shows the sensor RUNNING with ticks and none failed.
 
-            Fix: run Dagster with the variable: `make dev-handoff` (or
+            Fix: run Dagster with the variable: `make dev`, which passes it (or
             PREFECT_API_URL=http://127.0.0.1:47251/api in .env; on a server, in
             the environment of the code server's process).
             Days skipped meanwhile were not consumed: 2026-12-03 is handed off on

@@ -1,7 +1,7 @@
 .PHONY: help install home dev check-defs check data materialize backfill runs query test lint format \
 	clean-data lab tickets \
 	prefect-server prefect-serve prefect-deploy prefect-worker prefect-run prefect-approve \
-	prefect-runs prefect-forget prefect-check dev-handoff handoff-on handoff-off
+	prefect-runs prefect-forget prefect-check dev-handoff handoff-on handoff-off handoff-demo
 
 # Optional local settings (see .env.example). Nothing in .env is needed to
 # run the starter. make reads it only for its own settings below (DATA_ROOT,
@@ -25,6 +25,9 @@ export DATA_ROOT DAGSTER_HOME
 # on the command line.
 DEV_HOST ?= $(shell grep -qi microsoft /proc/version 2>/dev/null && echo 0.0.0.0 || echo 127.0.0.1)
 DEV_PORT ?= 3000
+# The local Prefect server (make prefect-server); make dev points Dagster at it.
+LOCAL_PREFECT_PORT ?= 47231
+LOCAL_PREFECT_API = http://127.0.0.1:$(LOCAL_PREFECT_PORT)/api
 
 # Prefect (optional, downstream of Dagster): keep everything it writes on this
 # machine under data/ (its home, profiles, result storage and the local
@@ -61,7 +64,7 @@ help:
 	@echo "make prefect-server  Prefect server + UI on http://localhost:$(LOCAL_PREFECT_PORT) (state in $(PREFECT_HOME))"
 	@echo "make prefect-serve   serve the briefing flow with its event trigger (one process)"
 	@echo "make prefect-deploy / prefect-worker   or: the work-pool way (prefect.yaml)"
-	@echo "make dev-handoff     make dev with PREFECT_API_URL set, then: make handoff-on"
+	@echo "make handoff-demo    switch the sensor on, build one day (DAY=...), wait for the briefing run"
 	@echo "make prefect-run DAY=2026-12-03 / prefect-runs / prefect-check / prefect-approve RUN=<id>"
 
 install:
@@ -80,9 +83,11 @@ home:
 		printf 'telemetry:\n  enabled: false\npython_logs:\n  python_log_level: INFO\n' > $(DAGSTER_HOME)/dagster.yaml; \
 	fi
 
+# PREFECT_API_URL tells the handoff sensor where the local Prefect server is.
+# It costs nothing when Prefect is not running: the sensor ships STOPPED.
 dev: home
 	@echo "Dagster UI: http://localhost:$(DEV_PORT) (listening on $(DEV_HOST))"
-	uv run dg dev --host $(DEV_HOST) --port $(DEV_PORT)
+	PREFECT_API_URL=$(LOCAL_PREFECT_API) uv run dg dev --host $(DEV_HOST) --port $(DEV_PORT)
 
 check-defs: home
 	uv run dg check defs
@@ -160,10 +165,8 @@ tickets:
 # --- Prefect downstream of Dagster: src/starter_prefect/, prefect.yaml ------
 # Every Prefect command gets PREFECT_API_URL explicitly. Without it, Prefect 3
 # starts a temporary server for each command, and the UI shows nothing.
-# PREFECT_API_URL is deliberately NOT exported to the other targets: the
-# Dagster sensor treats "unset" as "Prefect not configured" (dev-handoff sets it).
-LOCAL_PREFECT_PORT ?= 47231
-LOCAL_PREFECT_API = http://127.0.0.1:$(LOCAL_PREFECT_PORT)/api
+# PREFECT_API_URL is not exported to every target: only make dev passes it
+# to Dagster, whose sensor treats "unset" as "Prefect not configured".
 DEPLOYMENT ?= served
 DAY ?= 2026-12-03
 SENSOR_URL ?= http://127.0.0.1:$(DEV_PORT)
@@ -226,9 +229,8 @@ prefect-check:
 	uv run python scripts/check_prefect.py --url $(LOCAL_PREFECT_API) \
 		--deployment daily-temperature-briefing/$(DEPLOYMENT) --hours $(CHECK_HOURS) $(CHECK_ARGS)
 
-# make dev, with the sensor pointed at the local Prefect server.
-dev-handoff:
-	@$(MAKE) --no-print-directory dev PREFECT_API_URL=$(LOCAL_PREFECT_API)
+# The old name: make dev does this by itself now.
+dev-handoff: dev
 
 # Start/stop the handoff sensor (it ships STOPPED) through a running Dagster
 # webserver: make dev by default, another one with SENSOR_URL=http://host:port.
@@ -237,3 +239,13 @@ handoff-on:
 
 handoff-off:
 	uv run python scripts/sensor.py --url $(SENSOR_URL) stop temperatures_to_prefect
+
+# The automatic handoff in one command. Needs three things running: make dev,
+# make prefect-server and make prefect-serve. It switches the sensor on,
+# builds one day so there is something new to hand off, and waits until
+# Prefect has started the briefing for it.
+handoff-demo:
+	@since=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
+	$(MAKE) --no-print-directory handoff-on && \
+	$(MAKE) --no-print-directory backfill DAYS=$(DAY) && \
+	uv run python scripts/wait_for_handoff.py --url $(LOCAL_PREFECT_API) --day $(DAY) --since $$since

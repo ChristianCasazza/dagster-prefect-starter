@@ -95,6 +95,7 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | `tests/` | See section 7 |
 | `scripts/run_summary.py` | Prints what a run did; `dg launch` itself prints nothing |
 | `scripts/check.py`, `scripts/check_prefect.py` | Health checks of a running Dagster webserver and Prefect API (standard library only) |
+| `scripts/wait_for_handoff.py` | Used by `make handoff-demo`: waits until Prefect has started the briefing for a day |
 | `scripts/sensor.py` | Start/stop a sensor over the webserver's API; stop looks up the sensor's state id first |
 | `practice/` | The break-it lab: `lab.py`, `scenarios.py` (21 scenarios; each has an `area`, printed by `solve` only). `tickets/`: 8 support tickets to diagnose by reading (`ticket.md`, real attached output, `reply.md` left empty for the owner, `answer.md`) |
 | `docs/guide/` | The concept guide, a static page; excerpts marked `data-source="<file>"` are tested against that file |
@@ -136,7 +137,7 @@ order of the table in section 3.
 | Support tickets (read only) | `make tickets` lists `practice/tickets/` |
 | Prefect server + flow | `make prefect-server` (UI on port 47231), `make prefect-serve` |
 | Run the flow by hand | `make prefect-run DAY=2026-12-04`, `make prefect-runs`, `make prefect-approve RUN=<id>` |
-| Automatic handoff | `make dev-handoff`, `make handoff-on`, then build a day |
+| Automatic handoff | `make handoff-demo` (with `make dev`, `make prefect-server`, `make prefect-serve` running) |
 | Prefect health | `make prefect-check` |
 
 Use `uv`, never pip or poetry. Run everything from the repository root.
