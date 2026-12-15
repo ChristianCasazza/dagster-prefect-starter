@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dagster development guide</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&amp;family=Schibsted+Grotesk:wght@400;600;700&amp;display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -551,16 +548,21 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
     ).records
     previous = last[0].asset_materialization.metadata.get("dagster/row_count") if last else None
     if previous is None:
-        context.log.warning(
-            f"{name}: no earlier row count in this Dagster instance, shrink check skipped "
-            "(a first run, or DAGSTER_HOME is not set and the instance is temporary)"
-        )
+        <span class="c"># A CLI temporary instance is not "ephemeral" to Dagster (it lives in a</span>
+        <span class="c"># temporary folder), so also look at DAGSTER_HOME.</span>
+        if context.instance.is_ephemeral or not os.environ.get("DAGSTER_HOME"):
+            context.log.warning(
+                f"{name}: shrink check skipped: this Dagster instance is temporary "
+                "(DAGSTER_HOME is not set), so it has no earlier row count to compare with"
+            )
+        else:
+            context.log.info(f"{name}: no earlier row count yet (first run), shrink check skipped")
     elif frame.height &lt; previous.value * (1 - max_shrink):
         raise dg.Failure(
             f"{name}: {frame.height} rows, down from {previous.value}; "
             f"more than {max_shrink:.0%} smaller than the last run"
         )</pre>
-        <ol class="notes"><li>The previous row count comes from the instance: the IO manager recorded it as metadata on the last materialization. For a partitioned asset the filter asks for the same partition, so a small day is not compared with a large one.</li><li><b>The guard is only as good as the instance's history.</b> Without <code>DAGSTER_HOME</code>, each CLI command runs on a temporary instance that starts empty, so a shrink goes through with the warning above. <code>make install</code> writes an absolute <code>DAGSTER_HOME</code> into <code>.env</code>, which Dagster's CLI reads from the current directory.</li><li><code>tests/test_starter.py</code> cuts <code>countries.csv</code> from 14 rows to 2 between two runs: the landing step fails with "countries_landing: 2 rows, down from 14" and the landing file keeps its 14 rows. Another test checks that a day is compared with the same day.</li></ol>
+        <ol class="notes"><li>The previous row count comes from the instance: the IO manager recorded it as metadata on the last materialization. For a partitioned asset the filter asks for the same partition, so a small day is not compared with a large one.</li><li><b>The guard is only as good as the instance's history.</b> Without <code>DAGSTER_HOME</code>, each CLI command runs on a temporary instance that starts empty, so a shrink goes through with the WARNING above. With a persistent instance, a first run has no history either; that is expected and logged at INFO. Dagster's <code>is_ephemeral</code> is True only for in-memory instances such as <code>DagsterInstance.ephemeral()</code>, not for the CLI's temporary folder, hence the <code>DAGSTER_HOME</code> test. <code>make install</code> writes an absolute <code>DAGSTER_HOME</code> into <code>.env</code>, which Dagster's CLI reads from the current directory.</li><li><code>tests/test_starter.py</code> cuts <code>countries.csv</code> from 14 rows to 2 between two runs: the landing step fails with "countries_landing: 2 rows, down from 14" and the landing file keeps its 14 rows. Another test checks that a day is compared with the same day.</li></ol>
       </figure>
       <p>Checks can also ride on the asset itself: <code>check_specs=[dg.AssetCheckSpec("has_rows", asset="summary")]</code> on the decorator, with results returned in <code>MaterializeResult(check_results=[dg.AssetCheckResult(passed=...)])</code>.</p>
     </div>
@@ -568,7 +570,7 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
       <h4>Add one</h4>
       <ul><li>An <code>@dg.asset_check(asset=...)</code> in the dataset's module; a key check has <code>key</code> in its name (a convention test requires one per clean table).</li><li>Call <code>guard_row_count</code> before returning from every landing and clean asset.</li><li>Verify the rule against real data first: a check that is red forever teaches people to ignore checks.</li></ul>
       <h4>Common mistakes</h4>
-      <ul><li>Expecting a failed non-blocking check to fail the run: <code>dg launch</code> exits 0.</li><li>Writing a check for what should stop the write: by the time a check runs, the file is already replaced, blocking or not.</li><li>Trusting the guard on a temporary instance: look for the "no earlier row count" warning.</li><li>Making every check blocking: duplicates in a source are often worth publishing and flagging.</li></ul>
+      <ul><li>Expecting a failed non-blocking check to fail the run: <code>dg launch</code> exits 0.</li><li>Writing a check for what should stop the write: by the time a check runs, the file is already replaced, blocking or not.</li><li>Trusting the guard on a temporary instance: look for the WARNING "shrink check skipped: this Dagster instance is temporary".</li><li>Making every check blocking: duplicates in a source are often worth publishing and flagging.</li></ul>
       <h4>Files</h4>
       <ul><li><code>defs/clean/countries.py</code></li><li><code>defs/clean/cities.py</code></li><li><code>src/starter/guards.py</code></li></ul>
     </aside>

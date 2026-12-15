@@ -6,10 +6,16 @@
 	deploy-prefect-up deploy-prefect-down deploy-prefect-clean deploy-prefect-ps deploy-prefect-logs \
 	deploy-prefect-check
 
-# Optional local settings (see .env.example); every variable set in .env is
-# exported to the commands below. Nothing in it is needed to run the starter.
+# Optional local settings (see .env.example). Nothing in .env is needed to
+# run the starter. make reads it only for its own settings below (DATA_ROOT,
+# DAGSTER_HOME, DEV_HOST, DEV_PORT, LOCAL_PREFECT_PORT): keep those plain,
+# without quotes, $ or #. make does NOT pass .env on to the commands it runs,
+# because make reads quotes, $ and # differently from Python's dotenv parser:
+# KEY="pa$sword#1" would arrive as "paword. Dagster's CLI reads .env itself,
+# and the Prefect targets load it with the same parser (DOTENV below), so a
+# value arrives the same way whichever command reads it.
 -include .env
-export
+DOTENV = $(if $(wildcard .env),dotenv -f .env run --no-override --)
 
 DATA_ROOT ?= $(CURDIR)/data
 # Dagster requires an absolute DAGSTER_HOME.
@@ -39,7 +45,7 @@ help:
 	@echo "make install      uv sync, a local Dagster instance, .env from .env.example"
 	@echo "make dev          Dagster UI on http://localhost:$(DEV_PORT)"
 	@echo "make check-defs   load the definitions (dg check defs)"
-	@echo "make data         build every table: make materialize, then make backfill"
+	@echo "make data         build every table: 14 runs, about 2 minutes (materialize, then backfill)"
 	@echo "make materialize  run the daily job, then every partition of cities_by_continent"
 	@echo "make backfill     run temperatures_daily for every day (DAYS=\"2026-12-03 ...\")"
 	@echo "make runs         the most recent runs and their status (RUNS=20 for more)"
@@ -59,7 +65,7 @@ help:
 	@echo "make deploy-down  stop and remove the containers (volumes kept)"
 	@echo "make deploy-clean remove the containers and delete the stack's two volumes"
 	@echo ""
-	@echo "make lab          the break-it lab (practice/README.md): make lab ARGS=\"start 1\""
+	@echo "make lab          list the break-it lab scenarios (practice/README.md); then ARGS=\"start 1\""
 	@echo ""
 	@echo "Prefect downstream of Dagster (optional; the targets install the prefect group):"
 	@echo "make prefect-server  Prefect server + UI on http://localhost:$(LOCAL_PREFECT_PORT) (state in $(PREFECT_HOME))"
@@ -202,7 +208,7 @@ deploy-run-day: deploy-env
 
 # --- The break-it lab: practice/ -------------------------------------------
 lab:
-	uv run python practice/lab.py $(ARGS)
+	uv run python practice/lab.py $(or $(ARGS),list)
 
 # --- Prefect downstream of Dagster: src/starter_prefect/, prefect.yaml ------
 # Every Prefect command gets PREFECT_API_URL explicitly. Without it, Prefect 3
@@ -218,7 +224,7 @@ SENSOR_URL ?= http://127.0.0.1:$(DEV_PORT)
 # an interactive question when the active profile has no PREFECT_API_URL.
 LOCAL_PROFILE_FILE = printf 'active = "local"\n\n[profiles.local]\nPREFECT_API_URL = "%s"\n' '$(LOCAL_PREFECT_API)'
 PREFECT = mkdir -p $(PREFECT_HOME) && $(LOCAL_PROFILE_FILE) > $(PREFECT_HOME)/profiles.toml \
-	&& PREFECT_API_URL=$(LOCAL_PREFECT_API) uv run --group prefect
+	&& PREFECT_API_URL=$(LOCAL_PREFECT_API) uv run --group prefect $(DOTENV)
 
 # The server listens where make dev does (every interface under WSL, so a
 # Windows browser can open the dashboard). The dashboard is told to call the

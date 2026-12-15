@@ -229,7 +229,7 @@ Dagster and Prefect accept most of these silently. Know them before you debug.
 |---|---|
 | A stray asset appears in group `default` | A misspelled key in `deps=[...]` becomes an external asset. `test_conventions.py` catches it; `dg check defs` does not |
 | Runs succeed but no Parquet file appears | `io_manager` is not registered, so outputs are pickled into `data/dagster_home/storage/` |
-| The guard lets a shrunken table through | No run history: `DAGSTER_HOME` is unset, so each command used a temporary instance. It logs `shrink check skipped` |
+| The guard lets a shrunken table through | No run history: `DAGSTER_HOME` is unset, so each command used a temporary instance. It logs the WARNING `shrink check skipped: this Dagster instance is temporary` (a first run on a real instance logs INFO instead) |
 | `dg launch` prints nothing | Normal on success. Use `scripts/run_summary.py` or `make runs` |
 | `dg launch --partition-range` is refused | It needs `BackfillPolicy.single_run()`. Backfills here are one run per day |
 | A partitioned asset in `daily_refresh` loads, then fails | `Cannot access partition_key for a non-partitioned run` |

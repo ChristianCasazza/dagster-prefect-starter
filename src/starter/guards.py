@@ -6,9 +6,13 @@ guard runs before it.
 
 The previous row count comes from the Dagster instance (``DAGSTER_HOME``),
 for the same partition when the asset is partitioned. When the instance has
-none (a first run, or a temporary instance because ``DAGSTER_HOME`` is not
-set) the guard logs a warning and only refuses an empty result.
+none, the guard only refuses an empty result. On a first run that is
+expected, so it says so at INFO. On a temporary instance (``DAGSTER_HOME``
+not set, so the CLI made one that is deleted on exit; or an ephemeral test
+instance) there will never be history, so it logs a WARNING.
 """
+
+import os
 
 import dagster as dg
 import polars as pl
@@ -32,10 +36,15 @@ def guard_row_count(
     ).records
     previous = last[0].asset_materialization.metadata.get("dagster/row_count") if last else None
     if previous is None:
-        context.log.warning(
-            f"{name}: no earlier row count in this Dagster instance, shrink check skipped "
-            "(a first run, or DAGSTER_HOME is not set and the instance is temporary)"
-        )
+        # A CLI temporary instance is not "ephemeral" to Dagster (it lives in a
+        # temporary folder), so also look at DAGSTER_HOME.
+        if context.instance.is_ephemeral or not os.environ.get("DAGSTER_HOME"):
+            context.log.warning(
+                f"{name}: shrink check skipped: this Dagster instance is temporary "
+                "(DAGSTER_HOME is not set), so it has no earlier row count to compare with"
+            )
+        else:
+            context.log.info(f"{name}: no earlier row count yet (first run), shrink check skipped")
     elif frame.height < previous.value * (1 - max_shrink):
         raise dg.Failure(
             f"{name}: {frame.height} rows, down from {previous.value}; "

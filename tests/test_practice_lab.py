@@ -33,6 +33,20 @@ def test_copy_excludes_local_state(pristine):
         assert not (pristine / name).exists(), name
 
 
+def test_without_git_the_same_files_are_copied(monkeypatch):
+    """A ZIP download has no .git: the lab walks the tree instead, and must
+    pick the files git would."""
+    if not (lab.ROOT / ".git").exists():
+        pytest.skip("not a git checkout: the walk is the only way here")
+    with_git = lab.project_files()
+
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(lab.subprocess, "run", no_git)
+    assert lab.project_files() == sorted(with_git)
+
+
 @pytest.mark.parametrize("n", range(1, len(SCENARIOS) + 1))
 def test_every_scenario_still_applies(n, pristine, tmp_path):
     scenario = SCENARIOS[n - 1]

@@ -16,15 +16,19 @@ and `make`. No credentials, no network beyond installing packages.
 
 ```bash
 make install        # uv sync, a local Dagster instance under data/, .env from the example
-make check-defs     # load the definitions
-make data           # build every table: make materialize, then make backfill
-make materialize    # run the daily job, then every partition of cities_by_continent
-make backfill       # run the daily-partitioned temperatures job, one run per day
+make check-defs     # load the definitions: "All definitions loaded successfully."
+make data           # build every table, then print what each run wrote
 make runs           # the most recent runs and their status
 make query          # SELECT * FROM the capital_cities output, with DuckDB
-make dev            # the Dagster UI on http://localhost:3000
+make dev            # the Dagster UI on http://localhost:3000 (Ctrl-C to stop)
 make test           # pytest
 ```
+
+`make data` takes a little over two minutes (139 s when measured): it
+launches 14 runs one after another (the daily job, six continents, seven
+days), and each `dg launch` starts Dagster afresh, about 10 s each. It is
+`make materialize` followed by `make backfill`; run either alone to rebuild
+part of it.
 
 Then, when you want to see a real deployment or practise debugging one:
 
@@ -128,9 +132,11 @@ and one small JSON record per published day under `data/published/temperatures/`
   output is empty or more than half smaller than the last run, so the
   previous file stays in place. Landing and clean assets call it. Checks run
   after the write; guards before. The last row count comes from the Dagster
-  instance (for a partition, from that partition's last run); with no history
-  there it logs `no earlier row count in this Dagster instance, shrink check
-  skipped` and only refuses an empty result.
+  instance (for a partition, from that partition's last run). With no history
+  it only refuses an empty result: on a first run it logs that at INFO (`no
+  earlier row count yet (first run), shrink check skipped`); on a temporary
+  instance (no `DAGSTER_HOME`) it logs a WARNING (`shrink check skipped: this
+  Dagster instance is temporary`).
 - **Cadence as a tag.** Unpartitioned assets that refresh daily carry
   `tags={"cadence": "daily"}`; one job selects `AssetSelection.tag("cadence", "daily")`
   and one schedule runs it. The daily-partitioned assets have their own job.

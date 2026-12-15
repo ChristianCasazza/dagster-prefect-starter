@@ -3,6 +3,7 @@
 Offline: every input is a file under ``seeds/``.
 """
 
+import logging
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -151,6 +152,33 @@ def test_guard_compares_a_partition_with_itself(tmp_path):
     assert not result.success
     failure = result.failure_data_for_node("temperatures_landing")
     assert "temperatures_landing [2026-12-01]: 1 rows, down from 4" in failure.error.message
+
+
+def test_guard_first_run_is_info_temporary_instance_is_warning(tmp_path):
+    """No history on a persistent instance is a first run (INFO); on a
+    temporary instance it will never have history (WARNING)."""
+    storage = LocalStorage(data_dir=str(tmp_path / "data"), seeds_dir=str(SEEDS))
+    job = dg.Definitions(
+        assets=[temperatures_landing],
+        jobs=[dg.define_asset_job("landing", selection=[temperatures_landing])],
+        resources={"storage": storage, "io_manager": ParquetIOManager(storage=storage)},
+    ).resolve_job_def("landing")
+
+    def guard_lines(instance) -> dict[str, int]:
+        run = job.execute_in_process(partition_key="2026-12-01", instance=instance)
+        return {
+            entry.user_message: entry.level
+            for entry in instance.all_logs(run.run_id)
+            if "shrink check skipped" in entry.user_message
+        }
+
+    with dg.instance_for_test() as persistent:  # sets DAGSTER_HOME
+        lines = guard_lines(persistent)
+        assert list(lines.values()) == [logging.INFO], lines
+        assert "first run" in next(iter(lines))
+    lines = guard_lines(dg.DagsterInstance.ephemeral())
+    assert list(lines.values()) == [logging.WARNING], lines
+    assert "temporary" in next(iter(lines))
 
 
 def test_write_guard_refuses_a_large_shrink(tmp_path):

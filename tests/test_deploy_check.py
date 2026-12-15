@@ -124,3 +124,21 @@ def test_error_text_adds_the_root_cause():
         "DagsterUserCodeLoadError: Error occurred during the loading"
         " <- cause: ModuleNotFoundError: No module named 'boto3'"
     )
+
+
+def test_a_reached_limit_is_reported():
+    """Counts read up to a limit are incomplete; the report says so."""
+    ticks = [{"status": "SKIPPED", "timestamp": NOW}] * check.TICK_LIMIT
+    result = check.summarize(
+        answer(
+            runs=[run("SUCCESS")] * check.RUN_LIMIT, sensor={"status": "RUNNING", "ticks": ticks}
+        ),
+        24,
+        NOW,
+    )
+    assert result["problems"] == []
+    assert result["warnings"] == [
+        "only the latest 1000 runs were read: run counts are incomplete",
+        "sensor serving_automation_sensor: only the latest 100 ticks were read: "
+        "its tick counts are incomplete",
+    ]

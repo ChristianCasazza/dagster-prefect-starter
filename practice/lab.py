@@ -11,6 +11,7 @@ the real tree is never edited. Standard library only. The scenarios are in
 practice/scenarios.py.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -46,17 +47,47 @@ def apply_edits(scenario: Scenario, tree: Path) -> None:
         path.write_text(text.replace(old, new))
 
 
+# Without git (a ZIP download): leave out what .gitignore leaves out.
+SKIP_DIRS = {".git", ".venv", "data", "__pycache__", ".pytest_cache", ".ruff_cache", ".work"}
+SKIP_DIRS |= {".ipynb_checkpoints", ".idea", ".vscode", "dist", "build"}
+SKIP_FILES = {".DS_Store", "Thumbs.db"}
+
+
+def project_files() -> list[str]:
+    """Tracked and new (not ignored) files, as git lists them. Outside a git
+    checkout, every file except local state (.env, data/, .venv) and caches."""
+    try:
+        return subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+    except (OSError, subprocess.CalledProcessError):  # no git, or not a checkout
+        pass
+    files = []
+    for folder, dirs, names in os.walk(ROOT):
+        dirs[:] = [  # os.walk does not enter the folders removed here
+            d
+            for d in dirs
+            if d not in SKIP_DIRS
+            and not d.startswith(".tmp_dagster_home_")
+            and not d.endswith(".egg-info")
+        ]
+        for name in names:
+            if name in SKIP_FILES or name.endswith((".pyc", ".parquet")):
+                continue
+            if name == ".env" or (name.startswith(".env.") and name != ".env.example"):
+                continue
+            files.append((Path(folder) / name).relative_to(ROOT).as_posix())
+    return sorted(files)
+
+
 def copy_project(dest: Path) -> None:
     """Tracked and new (not ignored) files only: no .env, data/ or .venv. The
     lab itself and its test stay out: they need the real checkout."""
-    files = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
-    for name in files:
+    for name in project_files():
         if name.startswith("practice/") or name == "tests/test_practice_lab.py":
             continue
         if not (ROOT / name).is_file():

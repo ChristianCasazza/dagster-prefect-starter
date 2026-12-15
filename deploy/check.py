@@ -16,23 +16,33 @@ import time
 import urllib.error
 import urllib.request
 
-QUERY = """query Check($since: Float!) {
+# Read at most this many runs, and ticks per schedule or sensor. The report
+# says so when a limit is reached, because the counts are then incomplete.
+RUN_LIMIT = 1000
+TICK_LIMIT = 100
+
+QUERY = """query Check($since: Float!, $runLimit: Int!, $tickLimit: Int!) {
   workspaceOrError { ... on Workspace { locationEntries { name loadStatus
     locationOrLoadError { __typename ... on PythonError { message errorChain { error { message } } } } } }
     ... on PythonError { message } }
   instance { daemonHealth { allDaemonStatuses { daemonType required healthy lastHeartbeatTime } } }
-  runsOrError(filter: {createdAfter: $since}, limit: 1000) { ... on Runs { results {
+  runsOrError(filter: {createdAfter: $since}, limit: $runLimit) { ... on Runs { results {
     runId jobName status tags { key value } } } }
   repositoriesOrError { ... on RepositoryConnection { nodes { location { name }
-    schedules { name scheduleState { status ticks(afterTimestamp: $since, limit: 100) {
+    schedules { name scheduleState { status ticks(afterTimestamp: $since, limit: $tickLimit) {
       status timestamp error { message errorChain { error { message } } } } } }
-    sensors { name sensorState { status ticks(afterTimestamp: $since, limit: 100) {
+    sensors { name sensorState { status ticks(afterTimestamp: $since, limit: $tickLimit) {
       status timestamp error { message errorChain { error { message } } } } } } } } }
 }"""
 
 
 def fetch(url: str, since: float) -> dict:
-    body = json.dumps({"query": QUERY, "variables": {"since": since}}).encode()
+    body = json.dumps(
+        {
+            "query": QUERY,
+            "variables": {"since": since, "runLimit": RUN_LIMIT, "tickLimit": TICK_LIMIT},
+        }
+    ).encode()
     req = urllib.request.Request(
         url.rstrip("/") + "/graphql", body, {"Content-Type": "application/json"}
     )
@@ -89,6 +99,8 @@ def summarize(data: dict, hours: float, now: float, max_heartbeat_age: float = 1
             tags = {t["key"]: t["value"] for t in run["tags"]}
             part = f" [{tags['dagster/partition']}]" if "dagster/partition" in tags else ""
             problems.append(f"run failed: {run['jobName']}{part} ({run['runId'][:8]})")
+    if len(runs) >= RUN_LIMIT:
+        warnings.append(f"only the latest {RUN_LIMIT} runs were read: run counts are incomplete")
 
     instigators = []
     for repo in data["repositoriesOrError"].get("nodes", []):
@@ -96,6 +108,11 @@ def summarize(data: dict, hours: float, now: float, max_heartbeat_age: float = 1
             for item in repo[f"{kind}s"]:
                 state = item[f"{kind}State"]
                 ticks = state["ticks"]
+                if len(ticks) >= TICK_LIMIT:
+                    warnings.append(
+                        f"{kind} {item['name']}: only the latest {TICK_LIMIT} ticks were read: "
+                        "its tick counts are incomplete"
+                    )
                 failed = [t for t in ticks if t["status"] == "FAILURE"]
                 instigators.append(
                     {

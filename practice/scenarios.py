@@ -403,23 +403,26 @@ SCENARIOS = [
             only refuses an empty result. The seed shrank to 2 countries.
 
             Evidence: the launch logs
-              WARNING - ... countries_landing: no earlier row count in this Dagster
-              instance, shrink check skipped (a first run, or DAGSTER_HOME is not
-              set and the instance is temporary)
+              WARNING - ... countries_landing: shrink check skipped: this Dagster
+              instance is temporary (DAGSTER_HOME is not set), so it has no
+              earlier row count to compare with
             and the query returns 2.
 
             Fix: persist the instance: put DAGSTER_HOME=<absolute path to
             data/dagster_home> in .env (what `make install` does), restore the seed
-            (cp ../../../seeds/countries.csv seeds/), launch once to record 14 rows,
-            then shrink it again (head -3 ../../../seeds/countries.csv >
-            seeds/countries.csv) and launch: now
+            (cp ../../../seeds/countries.csv seeds/), launch once to record 14 rows
+            (now an INFO line: `countries_landing: no earlier row count yet (first
+            run), shrink check skipped`), then shrink it again (head -3
+            ../../../seeds/countries.csv > seeds/countries.csv) and launch: now
               dagster._core.definitions.events.Failure: countries_landing: 2 rows,
               down from 14; more than 50% smaller than the last run
             and countries.parquet keeps its 14 rows.
 
             Lesson: anything that compares with "last time" needs persistent
             history. A warning that a safety check was skipped is a finding, not
-            noise.
+            noise. (Dagster's own `instance.is_ephemeral` is False here: the CLI's
+            temporary instance lives in a temporary folder, so the guard also
+            looks at DAGSTER_HOME.)
         """,
         dagster_home=False,
     ),

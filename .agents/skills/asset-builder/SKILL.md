@@ -130,8 +130,9 @@ make lint
 
 `make check-defs` passes even with a misspelled key in `deps=` or no
 `io_manager`; `make test` (`tests/test_conventions.py`) is what catches them.
-If a launch logs `no earlier row count in this Dagster instance`, the guard
-had no history: expected on a first run, otherwise `DAGSTER_HOME` is not set
-(run from the repository root after `make install`).
+If a launch logs the WARNING `shrink check skipped: this Dagster instance is
+temporary`, `DAGSTER_HOME` is not set and the guard has no history (run from
+the repository root after `make install`). The INFO line `no earlier row
+count yet (first run)` on a first run is expected.
 
 Report the launch result and the check outcomes, not just "tests pass".
