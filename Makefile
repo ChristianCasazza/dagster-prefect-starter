@@ -213,8 +213,12 @@ LOCAL_PREFECT_PORT ?= 47231
 LOCAL_PREFECT_API = http://127.0.0.1:$(LOCAL_PREFECT_PORT)/api
 DEPLOYMENT ?= served
 SENSOR_URL ?= http://127.0.0.1:$(DEV_PORT)
-# (Prefect creates its home folder but not the folders above it.)
-PREFECT = mkdir -p $(PREFECT_HOME) && PREFECT_API_URL=$(LOCAL_PREFECT_API) uv run --group prefect
+# (Prefect creates its home folder but not the folders above it.) The profile
+# file names the local server too: in a terminal, `prefect server start` asks
+# an interactive question when the active profile has no PREFECT_API_URL.
+LOCAL_PROFILE_FILE = printf 'active = "local"\n\n[profiles.local]\nPREFECT_API_URL = "%s"\n' '$(LOCAL_PREFECT_API)'
+PREFECT = mkdir -p $(PREFECT_HOME) && $(LOCAL_PROFILE_FILE) > $(PREFECT_HOME)/profiles.toml \
+	&& PREFECT_API_URL=$(LOCAL_PREFECT_API) uv run --group prefect
 
 prefect-server:
 	$(PREFECT) prefect server start --host 127.0.0.1 --port $(LOCAL_PREFECT_PORT)
