@@ -1,0 +1,92 @@
+# Prefect downstream of Dagster (optional)
+
+The two have different jobs here. **Dagster owns the data**: it builds and
+guards the curated tables (`src/starter/`). **Prefect owns the actions**
+downstream of that data: things that happen in the world because a table
+is ready. Rule of thumb: if the output is a dataset others will query, it is
+a Dagster asset; if the output is an action in the world (a message, a
+report sent, a ticket, a call to someone else's API), it is a Prefect flow.
+Prefect only reads Dagster's files and writes to its own folder
+(`ACTIONS_ROOT`, default `data/actions/`), never into `data/warehouse/`.
+
+**The guarantee.** Prefect reads only days Dagster has published; a day is
+published only after its check passed in the same run; this holds however
+the flow is started (by the event, by hand, or by a Prefect schedule).
+
+```
+ Dagster (owns the data)                                Prefect (owns the actions)
+ temperatures_landing -> temperatures [day]             deployment daily-temperature-briefing
+        key check (blocking)                              trigger: event dagster.temperatures.day_ready
+        -> temperatures_published [day]                            |  day = {{ event.payload.day }}
+           data/published/temperatures/<day>.json                  v
+ sensor temperatures_to_prefect --- POST /api/events ---> flow run temperature_briefing(day)
+ (STOPPED by default; watches                load_day: read_published -> refuses a day with no
+  temperatures_published)                      record, or whose file changed since it was published
+                                             one task per city -> flag frost/heat
+                                             flagged? pause for a person's approval
+                                             write data/actions/briefings/<day>.md (+ artifact)
+                                             deliver (retries) -> data/actions/outbox/<day>.md
+```
+
+- **The flow**: `src/starter_prefect/briefing.py`, written the way a Prefect
+  user would, with comments for a Dagster user. Unusual reading = a minimum
+  below 0 C (frost) or a maximum above 30 C (heat); with the seed data,
+  2026-12-03 and 2026-12-04 flag nothing and the other days flag Berlin.
+  `serve.py` serves it with its event trigger; `prefect.yaml` (repository
+  root) deploys the same flow to a work pool.
+- **The publish step**: `src/starter/defs/serving/temperatures_published.py`,
+  the last asset of the `temperatures_daily` job. It runs after
+  `temperatures` and its blocking key check, in the same run, and writes
+  `data/published/temperatures/<day>.json`: a SHA-256 fingerprint of the
+  checked Parquet file, the row count and the Dagster run id. On a day whose
+  check fails it never runs. Launched on its own it refuses, because no check
+  ran in that run. The flow reads a day only through
+  `starter.shared.read_published`, which raises `NotPublished` for a day
+  with no record, and for a file that changed after it was published (a
+  later run rewrote it and its check failed).
+- **The handoff**: `src/starter/defs/handoff.py`, a plain `@dg.sensor`
+  (shipped STOPPED). It watches `temperatures_published` and makes no
+  quality decision of its own: for each newly published day it POSTs one
+  custom event to the Prefect REST API with the standard library (at most 10
+  days per tick, 5 s per call). The Dagster side never imports Prefect, and
+  without `PREFECT_API_URL` it skips with "Prefect not configured". Its ticks
+  read "Skipped" because it starts no Dagster run; the skip message says what
+  was handed off. A day published again is handed off again; starting the
+  sensor does not replay history. `HANDOFF_DEPLOYMENT=<flow>/<deployment>`
+  switches it to creating a run of that deployment directly (simpler; Dagster
+  then knows who listens). Chapter 15 of `docs/guide/index.html` explains the
+  choices.
+- **Install**: `uv sync --group prefect` (Prefect 3.9.8, in the same
+  environment as Dagster 1.13.31; the `prefect-*` targets do it). Without the
+  group, everything else works and the Prefect tests are skipped.
+
+## Run it
+
+```bash
+make prefect-server       # terminal 1: Prefect API and UI on http://localhost:47231
+make prefect-serve        # terminal 2: the served flow and its event trigger
+make dev-handoff          # terminal 3: make dev, with the sensor pointed at Prefect
+make handoff-on           # switch the sensor on (it ships STOPPED)
+make backfill DAYS=2026-12-03   # build, check and publish a day: the briefing follows
+```
+
+| Target | What it does |
+|---|---|
+| `make prefect-server` | Prefect API and UI on `http://localhost:47231` (listens where `make dev` does); its database and home in `data/prefect_home` |
+| `make prefect-serve` | the simple way: one process registers the deployment with its trigger and runs the flow |
+| `make prefect-deploy` / `make prefect-worker` | the second way: process work pool `briefings`, `prefect.yaml`, a worker |
+| `make dev-handoff`, then `make handoff-on` | `make dev` with the sensor pointed at Prefect, then switch the sensor on |
+| `make prefect-run DAY=...` / `prefect-runs` / `prefect-approve RUN=<id>` | a run by hand (still only for a published day), recent runs, answer a paused run |
+| `make prefect-check` | the Prefect side of the handoff (`deploy/check_prefect.py`) |
+| `make prefect-forget DEPLOYMENT=served` | delete a deployment and its trigger (deleting only the deployment leaves the trigger) |
+| `make deploy-prefect-up` / `deploy-prefect-check` / `deploy-prefect-clean` | the container stack plus Prefect (`deploy/README.md`) |
+
+Every Prefect target sets `PREFECT_API_URL` explicitly: without it a Prefect
+client starts a temporary server of its own and the UI shows nothing. The
+Makefile also keeps `PREFECT_HOME` in `data/` (never `~/.prefect`), turns
+Prefect's telemetry off (`PREFECT_SERVER_ANALYTICS_ENABLED=false`,
+`DO_NOT_TRACK=1`), and loads `.env` with python-dotenv, the parser Dagster
+uses, so a value with quotes, `$` or `#` arrives the same on both sides. The
+deployment has no schedule: the event starts it. Use the served deployment
+or the worker one, not both at once (one event would start two runs). Lab
+scenarios 13 to 21 (`practice/`) break the handoff on purpose.

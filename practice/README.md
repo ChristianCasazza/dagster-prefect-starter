@@ -7,7 +7,7 @@ hints if you need them, and the answer when you are done. Your real tree is
 never touched.
 
 ```bash
-make lab ARGS=list                 # or: uv run python practice/lab.py list
+make lab                           # list them (or: uv run python practice/lab.py list)
 make lab ARGS="start 4"            # copy to practice/.work/4/, break it, show the report
 make lab ARGS="hint 4"             # one more hint each time you ask
 make lab ARGS="solve 4"            # root cause, evidence, fix, lesson
@@ -38,7 +38,7 @@ that is not already in use: `make dev DEV_PORT=43150`. Fix the copy as you like;
 | 11 | Materializing one landing table is refused | `can_subset` |
 | 12 | The daily job fails in cities_by_continent | partitioned assets in jobs |
 
-Scenarios 13 to 21 need Prefect (marked `[Prefect]` by `make lab ARGS=list`).
+Scenarios 13 to 21 need Prefect (marked `[Prefect]` by `make lab`).
 The copy's make targets install the optional `prefect` group into the copy's
 own `.venv`; without Prefect, the lab and its test work as before.
 
@@ -104,6 +104,7 @@ reproduce commands (the key line in each solution is the real output of
 dagster 1.13.31, and of prefect 3.9.8 in 13 to 21, trimmed of paths and
 timestamps), the documented fix, and the passing command afterwards.
 Scenarios 13, 18 and 21 were run again after the flow started reading only
-published days (`temperatures_published`); the others quote output that
-change did not touch. A Prefect scenario may have no edit (what breaks is
+published days (`temperatures_published`), 8 after the guard's log level
+changed, and 12 to confirm it loads and then fails; the others quote output
+those changes did not touch. A Prefect scenario may have no edit (what breaks is
 how things are run); the test then checks only its text.

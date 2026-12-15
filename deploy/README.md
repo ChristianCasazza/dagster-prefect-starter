@@ -318,7 +318,7 @@ check:   PROBLEM schedule regional_refresh_schedule: 1 failed tick(s), latest: d
 
 ## Optional: Prefect downstream (`compose.prefect.yaml`)
 
-Dagster owns the data, Prefect the actions on it (root `README.md`). The
+Dagster owns the data, Prefect the actions on it (`src/starter_prefect/README.md`). The
 second compose file adds three containers to the same project, and one
 setting to a Dagster container:
 

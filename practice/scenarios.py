@@ -303,7 +303,7 @@ SCENARIOS = [
         hints=[
             "The failing step is the check, not the asset. What does the check load?",
             "A check on a partitioned asset: which partitions does it load by default?",
-            "Compare the @asset_check decorator in clean/temperatures.py with the docs (README: 'A partition').",
+            "Compare the @asset_check decorator in clean/temperatures.py with the docs (src/starter/README.md, 'Time partitions').",
         ],
         solution="""
             Root cause: the @asset_check on the partitioned `temperatures` asset lost

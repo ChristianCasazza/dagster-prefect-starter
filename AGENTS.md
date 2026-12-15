@@ -2,8 +2,10 @@
 
 Read this file first. It tells you what the repository is, how it fits
 together, where each kind of change goes, and what has bitten people before.
-`README.md` is the human quick start; `docs/guide/index.html` teaches the
-concepts; this file is the working map.
+`README.md` is the human landing page; `src/starter/README.md`,
+`src/starter_prefect/README.md`, `deploy/README.md` and `practice/README.md`
+hold the detail; `docs/guide/index.html` teaches the concepts; this file is
+the working map.
 
 ## 1. What this is
 
@@ -84,7 +86,8 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | `src/starter/defs/serving/` | `capital_cities.py` + `.sql`, `cities_by_continent.py`, `temperatures_published.py` |
 | `src/starter/defs/automation.py` | Jobs, schedules, the automation sensor |
 | `src/starter/defs/handoff.py` | The sensor that hands published days to Prefect |
-| `src/starter_prefect/` | `briefing.py` (the flow), `serve.py` (serve it with its event trigger) |
+| `src/starter/README.md` | Repository tree, how it is organised, add a dataset, recipes |
+| `src/starter_prefect/` | `briefing.py` (the flow), `serve.py` (serve it with its event trigger), `README.md` (the handoff in detail) |
 | `prefect.yaml` | The work-pool deployment of the same flow |
 | `seeds/` | The three input CSVs |
 | `tests/` | See section 7 |
@@ -92,10 +95,11 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | `deploy/` | Container stack (`compose.yaml`, `Dockerfile`, `dagster.yaml`, `workspace.yaml`), `compose.prefect.yaml`, health checks `check.py` and `check_prefect.py`, `sensor.py` (start/stop a sensor over the API) |
 | `deploy/systemd/`, `deploy/kubernetes/` | Unit templates; Helm values |
 | `practice/` | The break-it lab: `lab.py`, `scenarios.py` (21 scenarios) |
-| `docs/guide/` | The concept guide, a static page |
+| `docs/guide/` | The concept guide, a static page; excerpts marked `data-source="<file>"` are tested against that file |
+| `.github/workflows/ci.yml` | Lint, check-defs, tests without and with Prefect; on pull requests and by hand only. Never run |
 | `.agents/skills/asset-builder/` | Step-by-step for adding a dataset, check, partition, schedule or resource |
 
-About 860 lines of Python and SQL under `src/`. Keep it small: this is a
+About 990 lines of Python and SQL under `src/`. Keep it small: this is a
 starter people read end to end.
 
 ## 4. First five minutes
@@ -103,8 +107,8 @@ starter people read end to end.
 ```bash
 make install      # deps, a local Dagster instance, .env with an absolute DAGSTER_HOME
 make check-defs   # "All definitions loaded successfully."
-make test         # 54 passed, 1 skipped without Prefect; 60 passed with it
-make data         # build every table; prints a summary per run
+make test         # 94 passed with the prefect group; without it the Prefect tests skip
+make data         # build every table (14 runs, about 2 minutes); a summary per run
 make runs         # recent runs and their status
 ```
 
@@ -127,7 +131,7 @@ order of the table in section 3.
 | Start over | `make clean-data` |
 | Container stack | `make deploy-up` (UI on port 43117), `deploy-ps`, `deploy-logs SERVICE=daemon`, `deploy-check`, `deploy-down`, `deploy-clean` |
 | Health check against `make dev` | `make deploy-check CHECK_URL=http://127.0.0.1:3000` |
-| Break-it lab | `make lab`, `make lab ARGS="start 3"`, then `hint 3`, `solve 3`, `reset 3` |
+| Break-it lab | `make lab` (lists them), `make lab ARGS="start 3"`, then `hint 3`, `solve 3`, `reset 3` |
 | Prefect server + flow | `make prefect-server` (UI on port 47231), `make prefect-serve` |
 | Run the flow by hand | `make prefect-run DAY=2026-12-04`, `make prefect-runs`, `make prefect-approve RUN=<id>` |
 | Automatic handoff | `make dev-handoff`, `make handoff-on`, then build a day |
@@ -162,7 +166,8 @@ The `asset-builder` skill has the step-by-step for the Dagster rows.
 | `test_published.py` | A day is published only after its check passed in the same run; `read_published` refuses a missing record or a changed file |
 | `test_prefect_briefing.py` | The flow. Skipped when Prefect is not installed |
 | `test_deploy_check.py`, `test_deploy_check_prefect.py` | The health checks' logic, with canned answers |
-| `test_practice_lab.py` | Every lab scenario's edit still applies to the current tree |
+| `test_practice_lab.py` | Every lab scenario's edit still applies to the current tree; without `.git` the lab copies the same files |
+| `test_guide_excerpts.py` | Every guide excerpt marked `data-source` still appears in its file (`...` lines mark omissions) |
 
 Tests use the seeds and temporary folders: no network, no running server.
 To run the Prefect tests: `uv sync --group prefect`, then `make test`.
@@ -245,6 +250,8 @@ Dagster and Prefect accept most of these silently. Know them before you debug.
 | A paused deployment still runs | Pausing stops schedules only; the event trigger still fires |
 | The flow ran but the dashboard shows nothing | `PREFECT_API_URL` was unset, so the run went to a temporary server |
 | `prefect server start` asks a question | The active profile names no server. The Makefile writes `data/prefect_home/profiles.toml` to prevent it |
+| A secret in `.env` arrives changed | make reads `.env` with its own rules (`$`, `#`, quotes). The Makefile no longer passes `.env` on: Dagster reads it itself, Prefect targets load it via `dotenv run`. make itself reads only DATA_ROOT, DAGSTER_HOME, DEV_HOST, DEV_PORT, LOCAL_PREFECT_PORT: keep those plain |
+| `eager()` and a schedule on one asset | Not a double run: `eager()` ignores input updates from a run that also rebuilt the asset. It does run after a run that updates an input alone |
 | A UI will not open from Windows under WSL | It must listen on `0.0.0.0`. `make dev` and `make prefect-server` do this automatically under WSL |
 
 Do not put backticks inside a double-quoted shell string when you run
@@ -257,12 +264,14 @@ Say so plainly when you rely on the second group.
 - **Run for real:** the local pipeline; the container stack on rootless
   podman with podman-compose; the handoff by the serve path, the work-pool
   path and the combined stack (the stack before the publish step was
-  added); all 21 lab scenarios (13, 18 and 21 again after it).
+  added); all 21 lab scenarios (8, 12, 13, 18 and 21 again after the
+  publish step and the guard change); `make install` + `make test` in a
+  `git archive` copy (no `.git`).
 - **Validated, not installed:** the systemd units (`systemd-analyze verify`,
   and their commands started by hand).
 - **Schema-checked only:** the Helm values. They were never rendered with
   `helm` and never run on a cluster.
-- **Not tested:** Docker Compose itself; Python other than 3.13; macOS and
+- **Not tested:** the GitHub Actions workflow; Docker Compose itself; Python other than 3.13; macOS and
   Windows outside WSL; Prefect Cloud.
 
 ## 11. Before you say you are done

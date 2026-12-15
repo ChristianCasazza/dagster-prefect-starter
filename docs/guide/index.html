@@ -750,7 +750,7 @@ def test_default_io_manager_writes_parquet(defs):
     </div>
     <aside>
       <h4>Read next</h4>
-      <ul><li><code>README.md</code>: quick start and recipes in short.</li><li><code>AGENTS.md</code> and <code>.agents/skills/asset-builder/</code>: the working rules for an AI assistant here.</li><li>The Dagster documentation for the 1.13 line.</li></ul>
+      <ul><li><code>README.md</code>: the quick start; <code>src/starter/README.md</code>: the recipes in short.</li><li><code>AGENTS.md</code> and <code>.agents/skills/asset-builder/</code>: the working rules for an AI assistant here.</li><li>The Dagster documentation for the 1.13 line.</li></ul>
       <h4>Files</h4>
       <ul><li><code>src/starter/defs/</code></li><li><code>tests/test_starter.py</code></li></ul>
     </aside>
@@ -831,7 +831,7 @@ run_launcher:
           <tr><td><code>deploy/kubernetes/</code></td><td>Deployments + a Job per run</td><td>Postgres + a volume</td><td>the daemon, one Job per run</td><td>several locations, per-run resources</td></tr>
         </tbody>
       </table></div>
-      <p>After every release, run <code>make deploy-check</code>: it reports locations that failed to load, daemons without a recent heartbeat, failed runs, and failed schedule or sensor <b>ticks</b>. A schedule whose evaluation fails launches no run, so it never shows up among failed runs. <code>deploy/README.md</code> walks through six failures to cause on purpose; <code>practice/</code> has twenty-one more, nine of them about the Prefect handoff (<code>make lab ARGS=list</code>).</p>
+      <p>After every release, run <code>make deploy-check</code>: it reports locations that failed to load, daemons without a recent heartbeat, failed runs, and failed schedule or sensor <b>ticks</b>. A schedule whose evaluation fails launches no run, so it never shows up among failed runs. <code>deploy/README.md</code> walks through six failures to cause on purpose; <code>practice/</code> has twenty-one more, nine of them about the Prefect handoff (<code>make lab</code>).</p>
     </div>
     <aside>
       <h4>Run it</h4>

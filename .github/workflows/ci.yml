@@ -1,0 +1,24 @@
+# Lint, load the definitions and run the tests, without and with the
+# optional Prefect group. Runs on pull requests and by hand (Actions tab,
+# "Run workflow"), not on every push. Offline after installing packages.
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the locked versions
+        run: uv sync --locked
+      - run: make lint
+      - run: make check-defs
+      - run: make test
+      - name: Add the optional Prefect group
+        run: uv sync --locked --group prefect
+      - name: Test again with Prefect
+        run: make test
