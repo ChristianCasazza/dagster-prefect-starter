@@ -36,8 +36,8 @@ they sent.
 3. Whether the source file for that day is present and readable where the
    code server runs, and whether anything changed in the delivery (a new file
    name, a shorter file).
-4. If they can, `make deploy-check` (or `deploy/check.py` against their
-   webserver) for the last 24 hours, to see if other runs failed the same way.
+4. If they can, `make check CHECK_URL=<their webserver>` (`scripts/check.py`)
+   for the last 24 hours, to see if other runs failed the same way.
 
 Do not ask them to "re-run and see": if this is a write-guard refusal, a
 re-run fails the same way, and if the file was late, a re-run may hide the

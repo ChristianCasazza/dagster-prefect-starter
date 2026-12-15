@@ -1,10 +1,10 @@
-"""deploy/check.py on canned GraphQL answers: no server needed."""
+"""scripts/check.py on canned GraphQL answers: no server needed."""
 
 import importlib.util
 from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
-    "deploy_check", Path(__file__).resolve().parents[1] / "deploy" / "check.py"
+    "check", Path(__file__).resolve().parents[1] / "scripts" / "check.py"
 )
 check = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(check)

@@ -1,6 +1,6 @@
 """Verify the Prefect side of the handoff through the Prefect REST API.
 
-    python deploy/check_prefect.py [--url http://127.0.0.1:47232/api]
+    python scripts/check_prefect.py [--url http://127.0.0.1:47231/api]
         [--deployment daily-temperature-briefing/served] [--hours 24] [--json]
 
 The sibling of check.py (which checks Dagster, including whether the
@@ -148,7 +148,7 @@ def report(result: dict, hours: float) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--url", default="http://127.0.0.1:47232/api", help="Prefect API URL")
+    parser.add_argument("--url", default="http://127.0.0.1:47231/api", help="Prefect API URL")
     parser.add_argument("--deployment", default="daily-temperature-briefing/served")
     parser.add_argument("--hours", type=float, default=24, help="look-back window")
     parser.add_argument("--json", action="store_true", help="print JSON instead of text")

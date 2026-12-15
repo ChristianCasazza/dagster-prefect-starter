@@ -1,6 +1,6 @@
-"""Verify a running Dagster deployment through the webserver's GraphQL API.
+"""Verify a running Dagster webserver (`make dev` or a server) through its GraphQL API.
 
-    python deploy/check.py [--url http://127.0.0.1:43117] [--hours 24] [--json]
+    python scripts/check.py [--url http://127.0.0.1:3000] [--hours 24] [--json]
 
 Checks: code locations loaded, daemons healthy, runs in the window by status,
 schedule/sensor ticks in the window (a failed tick launches no run, so it
@@ -165,7 +165,7 @@ def report(result: dict, hours: float) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--url", default="http://127.0.0.1:43117", help="webserver base URL")
+    parser.add_argument("--url", default="http://127.0.0.1:3000", help="webserver base URL")
     parser.add_argument("--hours", type=float, default=24, help="look-back window")
     parser.add_argument("--json", action="store_true", help="print JSON instead of text")
     args = parser.parse_args(argv)

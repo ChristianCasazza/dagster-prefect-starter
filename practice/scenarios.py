@@ -70,7 +70,7 @@ SCENARIOS = [
         title="The code location does not load",
         area="imports, code location",
         symptom="""
-            Hi, after this morning's deploy the Dagster UI shows our code location
+            Hi, after this morning's release the Dagster UI shows our code location
             in red and nothing can be launched. Nobody touched Dagster, we only
             merged a small refactor of the cities module. The error box says
             "ModuleNotFoundError". Can you tell us what is wrong?
@@ -104,7 +104,7 @@ SCENARIOS = [
             Lesson: every module under defs/ is imported when the location loads, so
             one bad import takes down the whole location, not just one asset. The
             UI's error is the same traceback the code server logged; read the last
-            frame. Run `make check-defs` in CI so this never reaches a deploy.
+            frame. Run `make check-defs` in CI so this never reaches a server.
         """,
     ),
     Scenario(
@@ -152,10 +152,10 @@ SCENARIOS = [
         """,
     ),
     Scenario(
-        title="The deploy fails at load after a tidy-up",
+        title="The release fails at load after a tidy-up",
         area="resource keys",
         symptom="""
-            Our deploy failed at the "load definitions" step after someone tidied up
+            Our release failed at the "load definitions" step after someone tidied up
             src/starter/defs/resources.py ("the io manager already has the storage,
             so it does not need its own key"). The message mentions 'storage' and
             'seed_landing'. Is the tidy-up wrong?
@@ -477,7 +477,7 @@ SCENARIOS = [
             Fix: selection=dg.AssetSelection.tag("cadence", "daily").
 
             Lesson: two common reasons a schedule "does nothing": it is STOPPED
-            (schedules here ship STOPPED; no ticks at all, see `make deploy-check`),
+            (schedules here ship STOPPED; no ticks at all, see `make check`),
             or it fires a job whose selection matches nothing (green, empty runs).
             Check the job's asset list in the UI, not just the run status.
         """,
@@ -487,7 +487,7 @@ SCENARIOS = [
         area="`dg.EnvVar`, run environment",
         symptom="""
             We made the warehouse location configurable for our new server: the
-            storage resource now reads WAREHOUSE_DIR. The deploy check passed, but
+            storage resource now reads WAREHOUSE_DIR. The load check passed, but
             every run fails immediately with an error about an environment
             variable. It works on the developer's laptop.
         """,
@@ -518,12 +518,12 @@ SCENARIOS = [
               fetch the environment variable "WAREHOUSE_DIR" which is not set.
 
             Fix: set it where runs execute: `echo WAREHOUSE_DIR=$PWD/data >> .env`
-            here (the dg CLI reads .env); in deploy/, the usercode container's
-            `environment:`; in systemd, the EnvironmentFile; in Kubernetes, the
-            user deployment's env. Then the run succeeds.
+            here (the dg CLI reads .env); on a server, in the environment of the
+            process that runs the code (a service's environment file, a
+            container's environment). Then the run succeeds.
 
             Lesson: "loads" is not "runs". List the variables each process needs
-            and check them at deploy time; the developer's .env is not the server's.
+            and check them at release time; the developer's .env is not the server's.
         """,
     ),
     Scenario(
@@ -629,22 +629,22 @@ SCENARIOS = [
             *PREFECT_UP,
             "make backfill DAYS=2026-12-03",
             "make prefect-runs",
-            "make deploy-check CHECK_URL=http://127.0.0.1:47252",
+            "make check",
         ],
         edits=[],
         hints=[
             "Which side is silent: did Dagster send anything, did Prefect receive anything?",
             "Who sends the event? Look at that thing's status, not at the run.",
-            "make deploy-check lists the sensors with their status and tick counts.",
+            "make check lists the sensors with their status and tick counts.",
         ],
         solution="""
             Root cause: the handoff sensor temperatures_to_prefect is STOPPED. It
             ships stopped, like every sensor here, and nobody switched it on in this
-            deployment, so no event is ever sent. Prefect did nothing wrong.
+            environment, so no event is ever sent. Prefect did nothing wrong.
 
             Evidence: `make prefect-runs` says "No flow runs found.", and
             `make prefect-check` shows `handoff events in the last 24h: 0`.
-            `make deploy-check`:
+            `make check`:
               sensor   temperatures_to_prefect          STOPPED ticks 0, failed 0
 
             Fix: `make handoff-on` (or the toggle under Automation in the UI). Then
@@ -915,7 +915,7 @@ SCENARIOS = [
         ],
         solution="""
             Root cause: nothing is wrong with Prefect. Dagster has not published
-            temperatures for 2026-12-07 in this deployment. The flow reads a day
+            temperatures for 2026-12-07 in this copy. The flow reads a day
             only through starter.shared.read_published, which needs the record
             Dagster writes after the day's key check passed. It never builds data.
 
@@ -1005,7 +1005,7 @@ SCENARIOS = [
             "make dev                                   # terminal 3",
             "make handoff-on",
             "make backfill DAYS=2026-12-03",
-            "make deploy-check CHECK_URL=http://127.0.0.1:47252",
+            "make check",
         ],
         edits=[],
         hints=[
@@ -1022,11 +1022,11 @@ SCENARIOS = [
             Evidence: the sensor's ticks in the UI (Automation, the sensor, Ticks):
               Prefect not configured: PREFECT_API_URL is not set where this code
               location runs. Nothing handed off; new days wait until it is set.
-            `make deploy-check` shows the sensor RUNNING with ticks and none failed.
+            `make check` shows the sensor RUNNING with ticks and none failed.
 
             Fix: run Dagster with the variable: `make dev-handoff` (or
-            PREFECT_API_URL=http://127.0.0.1:47251/api in .env; in deploy/, the
-            usercode container's environment, which compose.prefect.yaml sets).
+            PREFECT_API_URL=http://127.0.0.1:47251/api in .env; on a server, in
+            the environment of the code server's process).
             Days skipped meanwhile were not consumed: 2026-12-03 is handed off on
             the next tick after the restart.
 

@@ -3,7 +3,7 @@
 A small, complete data project in plain [Dagster](https://dagster.io) 1.13,
 with [Polars](https://pola.rs) and [DuckDB](https://duckdb.org): checked
 Parquet tables from seed CSVs, offline, small enough to read in one sitting.
-Around it: a container deployment, a break-it lab, and an optional
+Around it: a health check, a break-it lab, and an optional
 [Prefect](https://www.prefect.io) flow downstream of the data.
 
 It uses standard Dagster only: no helper library, no factories, no custom
@@ -76,14 +76,16 @@ an automation sensor. Start with [`src/starter/README.md`](src/starter/README.md
 (map, how to add a dataset, recipes), then the chapter-by-chapter guide in
 `docs/guide/index.html` (open it from disk; it needs no server).
 
-**2. Deployment and the break-it lab.** `make deploy-up` runs the same
-project as four containers (Postgres, code server, webserver, daemon) and
-`make deploy-check` verifies any deployment, `make dev` included. Then
+**2. Checking and the break-it lab.** `make check` verifies a running
+Dagster UI (`make dev` by default, any webserver with `CHECK_URL`): code
+locations, daemon heartbeats, failed runs, schedule and sensor ticks. Then
 practise: `make lab` lists twenty-one broken copies of this project to
 diagnose, each with a customer's message, hints and the answer, and
 `make tickets` lists eight support tickets to diagnose by reading alone. See
-[`deploy/README.md`](deploy/README.md) and
 [`practice/README.md`](practice/README.md).
+
+Deployment material (a container stack, systemd units, Helm values) was
+removed for now and is kept at git tag `with-deploy`.
 
 **3. Prefect downstream (optional).** A flow that turns a day of clean
 temperatures into a briefing a person approves. Prefect reads only days
@@ -94,19 +96,11 @@ the same run; this holds however the flow is started. See
 ## What was and was not run for real
 
 - **Run for real:** the local pipeline and the test suite (with and without
-  the Prefect group); the container stack on rootless podman with
-  podman-compose, with and without Prefect (again on 2026-12-15, with the
-  publish step); the Prefect handoff by the served flow, the work pool and
-  the combined stack;
-  all 21 lab scenarios; `make install` and `make test` in a copy made with
-  `git archive` (no `.git`, as from a ZIP download).
-- **Validated, not installed:** the systemd units (`systemd-analyze verify`,
-  and their commands started by hand).
-- **Schema-checked only:** the Helm values; never rendered with `helm` and
-  never run on a cluster.
+  the Prefect group); the Prefect handoff by the served flow and the work
+  pool; all 21 lab scenarios; `make install` and `make test` in a copy made
+  with `git archive` (no `.git`, as from a ZIP download).
 - **Never run:** the GitHub Actions workflow (`.github/workflows/ci.yml`);
-  Docker Compose itself; Python other than 3.13; macOS and Windows outside
-  WSL; Prefect Cloud.
+  Python other than 3.13; macOS and Windows outside WSL; Prefect Cloud.
 
 ## About this project
 

@@ -17,7 +17,7 @@ The service is started with:
     uv run dagster-webserver -m starter.definitions -h 127.0.0.1 -p 47292
 
 Attached: the start of the webserver log, `dagster schedule list`, our
-process list, and the output of `deploy/check.py` against the VM.
+process list, and the output of `scripts/check.py` against the VM.
 
 Can you tell us which setting to change so the schedule respects UTC?
 

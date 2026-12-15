@@ -1,4 +1,4 @@
-"""deploy/check_prefect.py on canned REST answers: no server needed."""
+"""scripts/check_prefect.py on canned REST answers: no server needed."""
 
 import importlib.util
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 from starter.shared import HANDOFF_EVENT
 
 SPEC = importlib.util.spec_from_file_location(
-    "deploy_check_prefect", Path(__file__).resolve().parents[1] / "deploy" / "check_prefect.py"
+    "check_prefect", Path(__file__).resolve().parents[1] / "scripts" / "check_prefect.py"
 )
 check = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(check)

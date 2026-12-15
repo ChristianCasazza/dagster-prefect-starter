@@ -12,7 +12,7 @@
   <div class="wrap">
     <h1>Dagster development guide</h1>
     <p>How this repository uses Dagster: the whole model on one screen, then one chapter per concept with code from the starter, the steps to add one, and the usual mistakes. Standard Dagster only.</p>
-    <p class="meta">Dagster 1.13.31; Prefect 3.9.8 in chapter 15 (optional). Paths are relative to the repository root; <code>defs/</code> stands for <code>src/starter/defs/</code>. Open this file straight from disk; it needs no server.</p>
+    <p class="meta">Dagster 1.13.31; Prefect 3.9.8 in chapter 14 (optional). Paths are relative to the repository root; <code>defs/</code> stands for <code>src/starter/defs/</code>. Open this file straight from disk; it needs no server.</p>
   </div>
 </header>
 
@@ -32,8 +32,7 @@
     <a href="#pools">11 Pools</a>
     <a href="#recipe">12 Add a pipeline</a>
     <a href="#outgrow">13 Outgrowing it</a>
-    <a href="#deploy">14 Deploying</a>
-    <a href="#prefect">15 With Prefect</a>
+    <a href="#prefect">14 With Prefect</a>
   </div>
 </nav>
 
@@ -681,7 +680,7 @@ def continents_weekly(context: dg.ScheduleEvaluationContext):
       <p class="lede">A sensor reacts to events (a finished run, a new file) with run requests. Declarative automation puts a condition on each asset, and an automation sensor evaluates the conditions.</p>
       <div class="split">
         <div class="card"><h3>In Dagster</h3><p><code>@dg.sensor</code> and <code>@dg.run_status_sensor</code> react to events. <code>AutomationCondition.eager()</code>, <code>.missing()</code> and <code>.on_cron(cron)</code> are conditions on an asset; an <code>AutomationConditionSensorDefinition</code> evaluates them for its target.</p></div>
-        <div class="card"><h3>In the starter</h3><p><code>capital_cities</code> declares <code>eager()</code>: run whenever <code>countries</code> or <code>cities</code> updates, unless the same run already rebuilt it. <code>serving_automation_sensor</code> targets the serving group and ships STOPPED. <code>failed_runs_to_file</code>, a <code>@dg.run_failure_sensor</code> (STOPPED), appends one line per failed run to <code>data/alerts/failed_runs.log</code>, where a real one would post to Slack or send an email. It sees runs launched through the webserver or the daemon (UI, schedules, sensors, the container stack), not runs of <code>dg launch</code> or <code>make backfill</code>, which carry no code location.</p></div>
+        <div class="card"><h3>In the starter</h3><p><code>capital_cities</code> declares <code>eager()</code>: run whenever <code>countries</code> or <code>cities</code> updates, unless the same run already rebuilt it. <code>serving_automation_sensor</code> targets the serving group and ships STOPPED. <code>failed_runs_to_file</code>, a <code>@dg.run_failure_sensor</code> (STOPPED), appends one line per failed run to <code>data/alerts/failed_runs.log</code>, where a real one would post to Slack or send an email. It sees runs launched through the webserver or the daemon (UI, schedules, sensors), not runs of <code>dg launch</code> or <code>make backfill</code>, which carry no code location.</p></div>
       </div>
       <figure class="code" data-source="src/starter/defs/automation.py"><figcaption><span>defs/automation.py</span></figcaption>
 <pre>serving_automation_sensor = dg.AutomationConditionSensorDefinition(
@@ -778,7 +777,7 @@ def test_default_io_manager_writes_parquet(defs):
         <li><b>Many files, many readers.</b> A lakehouse catalog (DuckLake, Iceberg) or a database instead of loose Parquet files: change the IO manager and the serving step, not the assets.</li>
         <li><b>Several teams or dependency sets.</b> More than one code location in a <code>dg</code> workspace.</li>
         <li><b>A shared API quota.</b> Pools (chapter 11), with the limits kept in code and applied to each instance.</li>
-        <li><b>Scheduled production runs.</b> A deployment: Postgres, a code server, <code>dagster-webserver</code> and <code>dagster-daemon</code> as separate processes (chapter 14), or Dagster's hosted offering.</li>
+        <li><b>Scheduled production runs.</b> <code>dg dev</code> starts a webserver, a daemon and a code server under one command, with SQLite. In production they run as separate, long-running processes with Postgres for the instance (<code>dagster-webserver</code>, <code>dagster-daemon</code>, <code>dagster code-server start</code>), or on Dagster's hosted offering. <code>make check</code> (<code>scripts/check.py</code>) verifies any running webserver: locations, daemon heartbeats, failed runs and failed ticks.</li>
       </ul>
     </div>
     <aside>
@@ -788,77 +787,11 @@ def test_default_io_manager_writes_parquet(defs):
   </div>
 </section>
 
-<!-- 14 DEPLOY -->
-<section class="ch band" id="deploy">
-  <div class="wrap">
-    <div class="main">
-      <h2><span class="num">14</span>From <code>make dev</code> to a real deployment</h2>
-      <p class="lede"><code>dg dev</code> starts a webserver, a daemon and a code server as child processes of one command, with SQLite in <code>DAGSTER_HOME</code>. A deployment runs the same parts separately, with a real database, so each can be restarted, scaled and debugged on its own. <code>deploy/</code> runs that layout in containers.</p>
-      <div class="split">
-        <div class="card"><h3>In Dagster</h3><p>Four parts: <b>storage</b> (runs, event logs, schedule state; Postgres in production), the <b>code server</b> (<code>dagster code-server start</code> or <code>dagster api grpc</code>: imports your code and serves it over gRPC), the <b>webserver</b> (UI and GraphQL) and the <b>daemon</b> (schedules, sensors, run queue, run monitoring). <code>dagster.yaml</code> configures the instance; <code>workspace.yaml</code> tells the webserver and daemon where the code servers are.</p></div>
-        <div class="card"><h3>In the starter</h3><p><code>make deploy-up</code> builds one image from <code>uv.lock</code> and starts four containers: <code>postgres</code>, <code>usercode</code>, <code>webserver</code>, <code>daemon</code>. The UI is on <code>127.0.0.1:43117</code>. <code>make deploy-check</code> verifies it. <code>deploy/systemd/</code> and <code>deploy/kubernetes/</code> describe the same parts as systemd services and on the official Helm chart.</p></div>
-      </div>
-      <figure class="code" data-source="deploy/workspace.yaml"><figcaption><span>deploy/workspace.yaml</span></figcaption>
-<pre>load_from:
-  - grpc_server:
-      host: usercode               # the compose service name
-      port: 4000
-      location_name: dagster_builder</pre></figure>
-      <figure class="code" data-source="deploy/dagster.yaml"><figcaption><span>deploy/dagster.yaml</span></figcaption>
-<pre>storage:
-  postgres:
-    postgres_db:
-      hostname: postgres          # the compose service name
-      port: 5432
-      db_name:
-        env: DAGSTER_POSTGRES_DB
-...
-run_coordinator:
-  module: dagster.core.run_coordinator
-  class: QueuedRunCoordinator
-  config:
-    max_concurrent_runs: 4
-...
-run_launcher:
-  module: dagster.core.launcher
-  class: DefaultRunLauncher</pre>
-        <ol class="notes"><li>The webserver and daemon never import the project; a broken import shows as a location error, not a crashed UI.</li><li><code>DefaultRunLauncher</code> asks the code server to start each run as a subprocess, so runs execute in the <code>usercode</code> container. No container-engine socket is needed; the cost is that restarting the code server kills runs in progress.</li></ol>
-      </figure>
-      <h3>How a run moves</h3>
-      <ol class="steps">
-        <li><b>Submit.</b> The UI, <code>dagster job launch</code>, a schedule or a sensor writes the run to Postgres as QUEUED.</li>
-        <li><b>Dequeue.</b> The daemon's run coordinator takes it off the queue (at most <code>max_concurrent_runs</code> at once).</li>
-        <li><b>Launch.</b> The run launcher starts it: a subprocess of the code server here, a Kubernetes Job with the Helm chart.</li>
-        <li><b>Execute.</b> The run process executes the steps, writes Parquet to the shared volume and events to Postgres.</li>
-        <li><b>Watch.</b> The UI reads Postgres; the daemon's run monitoring fails runs that never start.</li>
-      </ol>
-      <div class="scroll"><table class="stack">
-        <thead><tr><th>Layout</th><th>Processes</th><th>Storage</th><th>Runs launched by</th><th>Choose it when</th></tr></thead>
-        <tbody>
-          <tr><td><code>make dev</code></td><td>one <code>dg dev</code> tree</td><td>SQLite</td><td>the code server <code>dg dev</code> started</td><td>developing</td></tr>
-          <tr><td><code>deploy/systemd/</code></td><td>3 services</td><td>Postgres on the box</td><td>the code-server unit</td><td>one machine, unattended schedules</td></tr>
-          <tr><td><code>deploy/</code> (containers)</td><td>4 containers</td><td>Postgres container</td><td>the <code>usercode</code> container</td><td>isolation, the same image everywhere</td></tr>
-          <tr><td><code>deploy/kubernetes/</code></td><td>Deployments + a Job per run</td><td>Postgres + a volume</td><td>the daemon, one Job per run</td><td>several locations, per-run resources</td></tr>
-        </tbody>
-      </table></div>
-      <p>After every release, run <code>make deploy-check</code>: it reports locations that failed to load, daemons without a recent heartbeat, failed runs, and failed schedule or sensor <b>ticks</b>. A schedule whose evaluation fails launches no run, so it never shows up among failed runs. <code>deploy/README.md</code> walks through six failures to cause on purpose; <code>practice/</code> has twenty-one more, nine of them about the Prefect handoff (<code>make lab</code>).</p>
-    </div>
-    <aside>
-      <h4>Run it</h4>
-      <ul><li><code>make deploy-up</code>, <code>make deploy-ps</code>, <code>make deploy-check</code></li><li><code>make deploy-run-daily</code>, <code>make deploy-run-day DAY=2026-12-03</code></li><li><code>make deploy-clean</code> to remove it</li></ul>
-      <h4>Common mistakes</h4>
-      <ul><li>Trusting "healthy": Dagster calls a daemon healthy for 30 minutes after its last heartbeat. Look at the heartbeat time.</li><li>Rebuilding the image and restarting the old container: the code did not change. Recreate it and check the image id.</li><li>Changing the Postgres password in the env file only: the database keeps the one it was created with.</li><li>Two daemons on one instance: every schedule evaluates twice.</li></ul>
-      <h4>Files</h4>
-      <ul><li><code>deploy/README.md</code></li><li><code>deploy/compose.yaml</code>, <code>deploy/dagster.yaml</code></li><li><code>deploy/check.py</code></li></ul>
-    </aside>
-  </div>
-</section>
-
-<!-- 15 PREFECT -->
+<!-- 14 PREFECT -->
 <section class="ch band" id="prefect">
   <div class="wrap">
     <div class="main">
-      <h2><span class="num">15</span>Dagster and Prefect together</h2>
+      <h2><span class="num">14</span>Dagster and Prefect together</h2>
       <p class="lede">Dagster owns the data: it builds and guards the curated tables. Prefect owns the actions downstream of that data. If the output is a dataset others will query, it is a Dagster asset; if the output is an action in the world (a message, a report sent, a call to someone's API), it is a Prefect flow. Neither replaces the other here.</p>
       <div class="split">
         <div class="card"><h3>In the starter</h3><p>Prefect reads only days Dagster has published; a day is published only after its check passed in the same run; this holds however the flow is started. The last asset of <code>temperatures_daily</code>, <code>temperatures_published</code>, runs after the blocking key check and writes <code>data/published/temperatures/&lt;day&gt;.json</code> with a fingerprint of the checked file. The sensor <code>temperatures_to_prefect</code> (STOPPED by default) sends the event <code>dagster.temperatures.day_ready</code> for each newly published day. A Prefect deployment triggered by it runs the briefing flow for that day: read the published day, one task per city, pause for a person if a reading is unusual, write a briefing, deliver it with retries. Prefect never writes into <code>data/warehouse/</code>.</p></div>
@@ -883,7 +816,7 @@ def temperature_briefing(day: date, require_approval: bool = True, fail_first_de
         <li><b>The published record.</b> <code>temperatures_published</code> runs after <code>temperatures</code> and its blocking key check, in the same run, and confirms in that run's event log (<code>instance.all_logs</code>, <code>ASSET_CHECK_EVALUATION</code>) that the check passed for its day. A failed blocking check stops everything downstream, so on a bad day it never runs; launched on its own it refuses. Its record holds a SHA-256 fingerprint of the checked file. The flow reads a day only through <code>read_published</code>, which refuses a day with no record and a file that changed since (a later run rewrote it and its check failed). The guarantee therefore lives with the data, not with the sensor: a run started by hand gets it too.</li>
         <li><b>Which sensor.</b> A plain <code>@dg.sensor</code> reading the instance's materialization records of <code>temperatures_published</code> in order, with the storage id of the last one handled as its cursor. It makes no quality decision. <code>asset_sensor</code> was not used: in 1.13.31 it reads only the newest materialization per tick (<code>limit=1</code> in its source), so a seven-day backfill between two ticks would hand off one day. <code>multi_asset_sensor</code> is superseded in 1.13 (a SupersessionWarning at load) and its rebuilt context drops <code>last_sensor_start_time</code>. At most 10 days per tick, 5 s per call, inside the 60 s a tick may take. Its ticks read "Skipped" because it starts no Dagster run; the message lists the days handed off.</li>
         <li><b>Once per publication.</b> Each publication is handed off once. A day published again is new data and is handed off again; starting the sensor does not replay what was published before it was started; days published while it was stopped or unconfigured go out later.</li>
-        <li><b>Event, not import.</b> The sensor POSTs to <code>$PREFECT_API_URL/events</code> with the standard library, so the code location and its image need no Prefect. Without <code>PREFECT_API_URL</code> it skips with "Prefect not configured". The event id derives from (run, day); Prefect 3.9.8 ignored a repeated id, so a retried tick does not start a second run.</li>
+        <li><b>Event, not import.</b> The sensor POSTs to <code>$PREFECT_API_URL/events</code> with the standard library, so the code location needs no Prefect. Without <code>PREFECT_API_URL</code> it skips with "Prefect not configured". The event id derives from (run, day); Prefect 3.9.8 ignored a repeated id, so a retried tick does not start a second run.</li>
         <li><b>The alternative.</b> <code>HANDOFF_DEPLOYMENT=daily-temperature-briefing/served</code> makes the sensor create a run of that deployment directly (with an idempotency key). Event: decoupled, Dagster does not know who listens, more listeners need no Dagster change. Direct call: one moving part less (no trigger to get wrong), but Dagster must know the deployment's name and breaks when it is renamed.</li>
       </ol>
       <figure class="code" data-source="src/starter_prefect/serve.py"><figcaption><span>src/starter_prefect/serve.py: the trigger</span></figcaption>
@@ -929,11 +862,11 @@ def temperature_briefing(day: date, require_approval: bool = True, fail_first_de
     </div>
     <aside>
       <h4>Run it</h4>
-      <ul><li><code>make prefect-server</code>, <code>make prefect-serve</code></li><li><code>make dev-handoff</code>, <code>make handoff-on</code></li><li><code>make prefect-deploy</code>, <code>make prefect-worker</code> (work pool)</li><li><code>make deploy-prefect-up</code> (containers)</li></ul>
+      <ul><li><code>make prefect-server</code>, <code>make prefect-serve</code></li><li><code>make dev-handoff</code>, <code>make handoff-on</code></li><li><code>make prefect-deploy</code>, <code>make prefect-worker</code> (work pool)</li><li><code>make prefect-check</code></li></ul>
       <h4>Common mistakes</h4>
       <ul><li>No <code>PREFECT_API_URL</code>: the client starts a temporary server and the run never shows in your UI.</li><li>A submitted future nobody waits on: the task fails, the flow is Completed.</li><li>Serving and deploying the same flow with the same trigger: one event, two runs.</li><li>Deleting a deployment but not its trigger: every event then fails the trigger's action.</li><li>Taking a Paused run for a hang and restarting the process: it ends Crashed.</li></ul>
       <h4>Files</h4>
-      <ul><li><code>defs/serving/temperatures_published.py</code></li><li><code>src/starter/defs/handoff.py</code></li><li><code>src/starter/shared.py</code></li><li><code>src/starter_prefect/</code>, <code>prefect.yaml</code></li><li><code>deploy/compose.prefect.yaml</code>, <code>deploy/check_prefect.py</code></li></ul>
+      <ul><li><code>defs/serving/temperatures_published.py</code></li><li><code>src/starter/defs/handoff.py</code></li><li><code>src/starter/shared.py</code></li><li><code>src/starter_prefect/</code>, <code>prefect.yaml</code></li><li><code>scripts/check_prefect.py</code></li></ul>
     </aside>
   </div>
 </section>

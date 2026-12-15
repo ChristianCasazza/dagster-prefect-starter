@@ -1,9 +1,0 @@
-# Where the webserver and the daemon find code: one gRPC entry per code
-# location. They never import the project themselves; they ask the code
-# server in the `usercode` container. A second code location would be a
-# second container and a second entry here.
-load_from:
-  - grpc_server:
-      host: usercode               # the compose service name
-      port: 4000
-      location_name: dagster_builder

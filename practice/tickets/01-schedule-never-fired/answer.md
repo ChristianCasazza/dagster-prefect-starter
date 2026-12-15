@@ -38,9 +38,9 @@ same code:
 
     uv run dagster-daemon run -m starter.definitions
 
-As a service, make it a unit of its own (this repository's
-`deploy/systemd/` has one), or use `dagster dev` / `dg dev` on a single box.
-Then `deploy/check.py` should report daemons heartbeating and no PROBLEM
+As a service, make it a unit of its own next to the webserver's, or use
+`dagster dev` / `dg dev` on a single box.
+Then `scripts/check.py` should report daemons heartbeating and no PROBLEM
 line, and after the next 07:00 UTC the schedule has a tick and a run.
 
 ## If the evidence had not been enough

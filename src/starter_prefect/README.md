@@ -89,9 +89,8 @@ make backfill DAYS=2026-12-03   # build, check and publish a day: the briefing f
 | `make prefect-deploy` / `make prefect-worker` | the second way: process work pool `briefings`, `prefect.yaml`, a worker |
 | `make dev-handoff`, then `make handoff-on` | `make dev` with the sensor pointed at Prefect, then switch the sensor on |
 | `make prefect-run DAY=...` / `prefect-runs` / `prefect-approve RUN=<id>` | a run by hand (still only for a published day), recent runs, answer a paused run |
-| `make prefect-check` | the Prefect side of the handoff (`deploy/check_prefect.py`) |
+| `make prefect-check` | the Prefect side of the handoff (`scripts/check_prefect.py`) |
 | `make prefect-forget DEPLOYMENT=served` | delete a deployment and its trigger (deleting only the deployment leaves the trigger) |
-| `make deploy-prefect-up` / `deploy-prefect-check` / `deploy-prefect-clean` | the container stack plus Prefect (`deploy/README.md`) |
 
 Every Prefect target sets `PREFECT_API_URL` explicitly: without it a Prefect
 client starts a temporary server of its own and the UI shows nothing. The

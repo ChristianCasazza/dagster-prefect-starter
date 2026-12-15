@@ -1,7 +1,7 @@
 """Start or stop a sensor through a Dagster webserver's GraphQL API, as the
-UI's toggle does. Works against `make dev` and the container stack.
+UI's toggle does. Works against `make dev` and any other Dagster webserver.
 
-    python deploy/sensor.py --url http://127.0.0.1:43117 start temperatures_to_prefect
+    python scripts/sensor.py --url http://127.0.0.1:3000 start temperatures_to_prefect
 
 Standard library only. Exit 0 when the sensor ends in the requested state.
 """
@@ -40,7 +40,7 @@ def graphql(url: str, query: str, variables: dict) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--url", default="http://127.0.0.1:43117", help="webserver base URL")
+    parser.add_argument("--url", default="http://127.0.0.1:3000", help="webserver base URL")
     parser.add_argument("--location", default="dagster_builder")
     parser.add_argument("action", choices=["start", "stop"])
     parser.add_argument("sensor")

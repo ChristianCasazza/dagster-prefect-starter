@@ -8,8 +8,8 @@ disk in a browser).
 ## Where everything is
 
 ```
-pyproject.toml                    dependencies (+ deploy and optional prefect groups), ruff + pytest config; [tool.dg]
-Makefile                          install, dev, check-defs, data, materialize, backfill, query, test, lint, deploy-*, lab, prefect-*
+pyproject.toml                    dependencies (+ dev and optional prefect groups), ruff + pytest config; [tool.dg]
+Makefile                          install, dev, check-defs, data, materialize, backfill, query, test, lint, check, lab, prefect-*
 prefect.yaml                      the work-pool deployment of the Prefect briefing flow (optional)
 seeds/                            countries.csv, cities.csv, temperatures.csv: the offline input data
 src/starter/
@@ -37,12 +37,11 @@ tests/test_conventions.py         project rules: layer groups, descriptions, key
 tests/test_published.py           a day is published only after its check passed; changed files are refused
 tests/test_handoff.py             the handoff sensor against a fake Prefect API (no Prefect needed)
 tests/test_prefect_briefing.py    the Prefect flow on Prefect's test harness (skipped without Prefect)
-tests/test_deploy_check.py        deploy/check.py on canned GraphQL answers
-tests/test_deploy_check_prefect.py deploy/check_prefect.py on canned REST answers
+tests/test_check.py               scripts/check.py on canned GraphQL answers
+tests/test_check_prefect.py       scripts/check_prefect.py on canned REST answers
 tests/test_practice_lab.py        every lab scenario still applies to the current tree
 tests/test_guide_excerpts.py      every code excerpt in the guide still matches its source file
-deploy/                           a real deployment (deploy/README.md)
-deploy/systemd/, deploy/kubernetes/  the same as systemd services; values for the official Helm chart
+scripts/                          run_summary.py (what a run did), check.py + check_prefect.py (health checks), sensor.py
 practice/                         the break-it lab: lab.py, scenarios.py, README.md
 docs/guide/                       the Dagster development guide (open index.html in a browser)
 AGENTS.md, .agents/skills/        working rules and a skill for AI assistants
@@ -204,7 +203,7 @@ is a `@dg.run_failure_sensor` (STOPPED): once started, it appends one line
 per failed run to `data/alerts/failed_runs.log`. That function is where a
 Slack message or an email would go (Dagster also ships
 `make_email_on_run_failure_sensor`). It sees runs launched through the
-webserver or daemon (the UI, schedules, sensors, the container stack); a run
+webserver or daemon (the UI, schedules, sensors); a run
 of `dg launch` or `make backfill` has no code location attached and was
 skipped when tried.
 

@@ -1,7 +1,0 @@
-# Install as /srv/dagster-builder/home/workspace.yaml. The webserver and the
-# daemon load the code location from the code server unit over gRPC.
-load_from:
-  - grpc_server:
-      host: 127.0.0.1
-      port: 4266
-      location_name: dagster_builder

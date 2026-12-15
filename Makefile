@@ -1,10 +1,7 @@
-.PHONY: help install home dev check-defs data materialize backfill runs query test lint format clean-data \
-	deploy-env deploy-build deploy-up deploy-down deploy-clean deploy-ps deploy-logs deploy-psql \
-	deploy-run-daily deploy-run-day deploy-check lab tickets \
+.PHONY: help install home dev check-defs check data materialize backfill runs query test lint format \
+	clean-data lab tickets \
 	prefect-server prefect-serve prefect-deploy prefect-worker prefect-run prefect-approve \
-	prefect-runs prefect-forget prefect-check dev-handoff handoff-on handoff-off \
-	deploy-prefect-up deploy-prefect-down deploy-prefect-clean deploy-prefect-ps deploy-prefect-logs \
-	deploy-prefect-check
+	prefect-runs prefect-forget prefect-check dev-handoff handoff-on handoff-off
 
 # Optional local settings (see .env.example). Nothing in .env is needed to
 # run the starter. make reads it only for its own settings below (DATA_ROOT,
@@ -54,16 +51,8 @@ help:
 	@echo "make lint         ruff check + ruff format --check"
 	@echo "make format       ruff format + ruff check --fix"
 	@echo "make clean-data   delete $(DATA_ROOT) (outputs and run history), recreate an empty instance"
-	@echo ""
-	@echo "Deployment in containers (deploy/README.md), with $(or $(COMPOSE),no compose tool found):"
-	@echo "make deploy-up    build the image, start postgres, usercode, webserver, daemon"
-	@echo "                  UI on http://127.0.0.1:$(DEPLOY_UI_PORT)"
-	@echo "make deploy-ps    container status   make deploy-logs [SERVICE=daemon]"
-	@echo "make deploy-run-daily / deploy-run-day [DAY=2026-12-03]  submit runs to the stack"
-	@echo "make deploy-check verify locations, daemons, runs, schedule/sensor ticks (CHECK_URL, CHECK_HOURS)"
-	@echo "make deploy-psql  psql in the postgres container"
-	@echo "make deploy-down  stop and remove the containers (volumes kept)"
-	@echo "make deploy-clean remove the containers and delete the stack's two volumes"
+	@echo "make check        verify a running Dagster UI: locations, daemons, runs, schedule/sensor ticks"
+	@echo "                  (default $(CHECK_URL); CHECK_URL, CHECK_HOURS)"
 	@echo ""
 	@echo "make lab          list the break-it lab scenarios (practice/README.md); then ARGS=\"start 1\""
 	@echo "make tickets      list the support tickets to diagnose by reading (practice/tickets/)"
@@ -74,7 +63,6 @@ help:
 	@echo "make prefect-deploy / prefect-worker   or: the work-pool way (prefect.yaml)"
 	@echo "make dev-handoff     make dev with PREFECT_API_URL set, then: make handoff-on"
 	@echo "make prefect-run DAY=2026-12-03 / prefect-runs / prefect-check / prefect-approve RUN=<id>"
-	@echo "make deploy-prefect-up  the container stack plus Prefect (deploy/compose.prefect.yaml)"
 
 install:
 	uv sync
@@ -151,61 +139,13 @@ clean-data:
 	rm -rf $(DATA_ROOT)
 	@$(MAKE) --no-print-directory home
 
-# --- Deployment in containers: deploy/ -------------------------------------
-# Docker Compose if it is installed, else podman-compose. Override with
-# COMPOSE="docker compose" or COMPOSE=podman-compose. Everything runs from
-# deploy/, so deploy/.env is the compose variables file.
-COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then echo docker compose; \
-	elif command -v podman-compose >/dev/null 2>&1; then echo podman-compose; fi)
-DEPLOY_UI_PORT ?= 43117
-DAY ?= 2026-12-03
-export DEPLOY_UI_PORT
-DC = cd deploy && $(COMPOSE) -f compose.yaml
-DAGSTER_IN_STACK = $(DC) exec -T webserver dagster
-
-deploy-env:
-	@[ -n "$(COMPOSE)" ] || { echo "No docker compose or podman-compose found"; exit 1; }
-	@if [ ! -f deploy/.env ]; then cp deploy/.env.example deploy/.env && echo "Created deploy/.env"; fi
-
-deploy-build: deploy-env
-	$(DC) build usercode
-
-# --force-recreate: podman-compose 1.5 otherwise restarts the old containers
-# after a rebuild, still on the previous image.
-deploy-up: deploy-build
-	$(DC) up -d --force-recreate
-	@echo "Dagster UI: http://127.0.0.1:$(DEPLOY_UI_PORT)"
-
-deploy-down: deploy-env
-	$(DC) down
-
-# Also deletes the run history (pgdata) and the Parquet outputs (data).
-deploy-clean: deploy-env
-	$(DC) down -v
-
-deploy-ps: deploy-env
-	$(DC) ps
-
-deploy-logs: deploy-env
-	$(DC) logs --tail=100 $(SERVICE)
-
-deploy-psql: deploy-env
-	$(DC) exec postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
-
-# Verify the deployment: locations, daemons, runs and ticks (deploy/check.py).
-# Against make dev: make deploy-check CHECK_URL=http://127.0.0.1:3000
-CHECK_URL ?= http://127.0.0.1:$(DEPLOY_UI_PORT)
+# Verify a running Dagster webserver: code locations, daemon heartbeats, runs,
+# schedule and sensor ticks (scripts/check.py). Default: the local make dev.
+# Another webserver: make check CHECK_URL=http://host:port
+CHECK_URL ?= http://127.0.0.1:$(DEV_PORT)
 CHECK_HOURS ?= 24
-deploy-check:
-	uv run python deploy/check.py --url $(CHECK_URL) --hours $(CHECK_HOURS) $(CHECK_ARGS)
-
-# Submitted through the instance: queued, then launched by the daemon.
-deploy-run-daily: deploy-env
-	$(DAGSTER_IN_STACK) job launch -w /opt/dagster/dagster_home/workspace.yaml -j daily_refresh
-
-deploy-run-day: deploy-env
-	$(DAGSTER_IN_STACK) job launch -w /opt/dagster/dagster_home/workspace.yaml -j temperatures_daily \
-		--tags '{"dagster/partition": "$(DAY)"}'
+check:
+	uv run python scripts/check.py --url $(CHECK_URL) --hours $(CHECK_HOURS) $(CHECK_ARGS)
 
 # --- The break-it lab: practice/ -------------------------------------------
 lab:
@@ -225,6 +165,7 @@ tickets:
 LOCAL_PREFECT_PORT ?= 47231
 LOCAL_PREFECT_API = http://127.0.0.1:$(LOCAL_PREFECT_PORT)/api
 DEPLOYMENT ?= served
+DAY ?= 2026-12-03
 SENSOR_URL ?= http://127.0.0.1:$(DEV_PORT)
 # (Prefect creates its home folder but not the folders above it.) The profile
 # file names the local server too: in a terminal, `prefect server start` asks
@@ -282,7 +223,7 @@ prefect-runs:
 	$(PREFECT) prefect flow-run ls --limit 10
 
 prefect-check:
-	uv run python deploy/check_prefect.py --url $(LOCAL_PREFECT_API) \
+	uv run python scripts/check_prefect.py --url $(LOCAL_PREFECT_API) \
 		--deployment daily-temperature-briefing/$(DEPLOYMENT) --hours $(CHECK_HOURS) $(CHECK_ARGS)
 
 # make dev, with the sensor pointed at the local Prefect server.
@@ -290,41 +231,9 @@ dev-handoff:
 	@$(MAKE) --no-print-directory dev PREFECT_API_URL=$(LOCAL_PREFECT_API)
 
 # Start/stop the handoff sensor (it ships STOPPED) through a running Dagster
-# webserver: make dev by default, the stack with SENSOR_URL=http://127.0.0.1:43117.
+# webserver: make dev by default, another one with SENSOR_URL=http://host:port.
 handoff-on:
-	uv run python deploy/sensor.py --url $(SENSOR_URL) start temperatures_to_prefect
+	uv run python scripts/sensor.py --url $(SENSOR_URL) start temperatures_to_prefect
 
 handoff-off:
-	uv run python deploy/sensor.py --url $(SENSOR_URL) stop temperatures_to_prefect
-
-# --- The container stack plus Prefect: deploy/compose.prefect.yaml -----------
-# Same project name, volumes and network as deploy-up, three more containers.
-# Bring it down with deploy-prefect-down (deploy-down only knows compose.yaml).
-DEPLOY_PREFECT_PORT ?= 47232
-export DEPLOY_PREFECT_PORT
-DCP = cd deploy && $(COMPOSE) -f compose.yaml -f compose.prefect.yaml
-
-deploy-prefect-up: deploy-env
-	$(DCP) build usercode prefect-server
-	$(DCP) up -d --force-recreate
-	@echo "Dagster UI: http://127.0.0.1:$(DEPLOY_UI_PORT)  Prefect UI: http://127.0.0.1:$(DEPLOY_PREFECT_PORT)"
-	@echo "The handoff sensor ships STOPPED: make handoff-on SENSOR_URL=http://127.0.0.1:$(DEPLOY_UI_PORT)"
-
-deploy-prefect-down: deploy-env
-	$(DCP) down
-
-# Also deletes both databases, the Parquet outputs and the briefings.
-deploy-prefect-clean: deploy-env
-	$(DCP) down -v
-
-deploy-prefect-ps: deploy-env
-	$(DCP) ps
-
-deploy-prefect-logs: deploy-env
-	$(DCP) logs --tail=100 $(SERVICE)
-
-# Both sides of the handoff: Dagster (check.py) and Prefect (check_prefect.py).
-deploy-prefect-check:
-	@rc=0; uv run python deploy/check.py --url $(CHECK_URL) --hours $(CHECK_HOURS) || rc=1; \
-	echo; uv run python deploy/check_prefect.py --url http://127.0.0.1:$(DEPLOY_PREFECT_PORT)/api \
-		--deployment daily-temperature-briefing/served --hours $(CHECK_HOURS) || rc=1; exit $$rc
+	uv run python scripts/sensor.py --url $(SENSOR_URL) stop temperatures_to_prefect

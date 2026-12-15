@@ -3,9 +3,8 @@
 Read this file first. It tells you what the repository is, how it fits
 together, where each kind of change goes, and what has bitten people before.
 `README.md` is the human landing page; `src/starter/README.md`,
-`src/starter_prefect/README.md`, `deploy/README.md` and `practice/README.md`
-hold the detail; `docs/guide/index.html` teaches the concepts; this file is
-the working map.
+`src/starter_prefect/README.md` and `practice/README.md` hold the detail;
+`docs/guide/index.html` teaches the concepts; this file is the working map.
 
 ## 1. What this is
 
@@ -24,8 +23,9 @@ A small, complete data project that runs offline:
 The rule that decides where new work goes: **a dataset others will query is
 a Dagster asset; an action in the world is a Prefect flow.**
 
-Everything else in the repository exists to run, deploy, verify or practise
-on that small project.
+Everything else in the repository exists to run, verify or practise on that
+small project. Deployment material (a container stack, systemd units, Helm
+values) was removed for now and is kept at git tag `with-deploy`.
 
 ## 2. How the data flows
 
@@ -94,8 +94,8 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | `seeds/` | The three input CSVs |
 | `tests/` | See section 7 |
 | `scripts/run_summary.py` | Prints what a run did; `dg launch` itself prints nothing |
-| `deploy/` | Container stack (`compose.yaml`, `Dockerfile`, `dagster.yaml`, `workspace.yaml`), `compose.prefect.yaml`, health checks `check.py` and `check_prefect.py`, `sensor.py` (start/stop a sensor over the API; stop looks up the sensor's state id first) |
-| `deploy/systemd/`, `deploy/kubernetes/` | Unit templates; Helm values |
+| `scripts/check.py`, `scripts/check_prefect.py` | Health checks of a running Dagster webserver and Prefect API (standard library only) |
+| `scripts/sensor.py` | Start/stop a sensor over the webserver's API; stop looks up the sensor's state id first |
 | `practice/` | The break-it lab: `lab.py`, `scenarios.py` (21 scenarios; each has an `area`, printed by `solve` only). `tickets/`: 8 support tickets to diagnose by reading (`ticket.md`, real attached output, `reply.md` left empty for the owner, `answer.md`) |
 | `docs/guide/` | The concept guide, a static page; excerpts marked `data-source="<file>"` are tested against that file |
 | `.github/workflows/ci.yml` | Lint, check-defs, tests without and with Prefect; on pull requests and by hand only. Never run |
@@ -109,7 +109,7 @@ starter people read end to end.
 ```bash
 make install      # deps, a local Dagster instance, .env with an absolute DAGSTER_HOME
 make check-defs   # "All definitions loaded successfully."
-make test         # 108 passed with the prefect group; without it the Prefect tests skip
+make test         # 106 passed with the prefect group; without it the Prefect tests skip
 make data         # build every table (14 runs, about 2 minutes); a summary per run
 make runs         # recent runs and their status
 ```
@@ -131,15 +131,13 @@ order of the table in section 3.
 | Dagster UI | `make dev` -> `http://localhost:3000` |
 | Tests / lint / format | `make test` / `make lint` / `make format` |
 | Start over | `make clean-data` |
-| Container stack | `make deploy-up` (UI on port 43117), `deploy-ps`, `deploy-logs SERVICE=daemon`, `deploy-check`, `deploy-down`, `deploy-clean` |
-| Health check against `make dev` | `make deploy-check CHECK_URL=http://127.0.0.1:3000` |
+| Health check of `make dev` | `make check` (another webserver: `CHECK_URL=http://host:port`) |
 | Break-it lab | `make lab` (lists them), `make lab ARGS="start 3"`, then `hint 3`, `solve 3`, `reset 3` |
 | Support tickets (read only) | `make tickets` lists `practice/tickets/` |
 | Prefect server + flow | `make prefect-server` (UI on port 47231), `make prefect-serve` |
 | Run the flow by hand | `make prefect-run DAY=2026-12-04`, `make prefect-runs`, `make prefect-approve RUN=<id>` |
 | Automatic handoff | `make dev-handoff`, `make handoff-on`, then build a day |
 | Prefect health | `make prefect-check` |
-| Stack with Prefect | `make deploy-prefect-up`, `deploy-prefect-check`, `deploy-prefect-clean` |
 
 Use `uv`, never pip or poetry. Run everything from the repository root.
 
@@ -154,7 +152,7 @@ Use `uv`, never pip or poetry. Run everything from the repository root.
 | A job, schedule or sensor | `defs/automation.py` | Ships STOPPED |
 | A resource | Class in `resources.py`, registered in `defs/resources.py` | Tests swap it for a temporary one |
 | An action on finished data | A flow in `src/starter_prefect/` | Reads only through `starter.shared.read_published`, writes under `actions_root()` |
-| A deployment change | `deploy/` | Never put deployment code in `src/` |
+| An operations script | `scripts/` | Standard library only where it talks to a server; never in `src/` |
 | A practice scenario | One `Scenario` in `practice/scenarios.py` | Reproduce it for real; quote the real output; set `area` (never shown by `list`) |
 | A support ticket | A folder in `practice/tickets/` | Reproduce in a scratch copy, save the real output (trim, scrub paths, never invent); `answer.md` quotes it; never write `reply.md` |
 
@@ -169,7 +167,7 @@ The `asset-builder` skill has the step-by-step for the Dagster rows.
 | `test_handoff.py` | The sensor: what is handed off, skipped, or retried |
 | `test_published.py` | A day is published only after its check passed in the same run; `read_published` refuses a missing record or a changed file |
 | `test_prefect_briefing.py` | The flow, and its `on_failure` hook (a Failed run writes a line, a Cancelled one does not). Skipped when Prefect is not installed |
-| `test_deploy_check.py`, `test_deploy_check_prefect.py` | The health checks' logic, with canned answers |
+| `test_check.py`, `test_check_prefect.py` | The health checks' logic, with canned answers |
 | `test_practice_lab.py` | Every lab scenario's edit still applies to the current tree; without `.git` the lab copies the same files; `list` and the README do not show the area |
 | `test_tickets.py` | Every ticket folder has `ticket.md`, `answer.md`, `reply.md` and attachments; each answer quotes a line that is really in its attachments |
 | `test_guide_excerpts.py` | Every guide excerpt marked `data-source` still appears in its file (`...` lines mark omissions) |
@@ -205,9 +203,8 @@ To run the Prefect tests: `uv sync --group prefect`, then `make test`.
 
 **Dagster and Prefect together**
 
-9. Never import `prefect` from `src/starter`. The code location and the
-   deploy image must work without it. The sensor talks to Prefect with the
-   standard library.
+9. Never import `prefect` from `src/starter`. The code location must work
+   without it. The sensor talks to Prefect with the standard library.
 10. Never rewrite a Dagster asset as a flow, and never let a flow write
     into `data/warehouse/`.
 11. Every Prefect command needs `PREFECT_API_URL` and a `PREFECT_HOME` under
@@ -223,13 +220,12 @@ To run the Prefect tests: `uv sync --group prefect`, then `make test`.
     test that swaps the resource.
 14. If you change something a lab scenario edits, `test_practice_lab.py`
     fails: update that scenario's edit and its quoted output.
-15. Bump every Dagster pin together: `dagster`, `dagster-dg-cli`,
-    `dagster-webserver` (1.X.Y), `dagster-postgres`, `dagster-k8s` (0.X.Y),
-    and the chart `--version` in `deploy/kubernetes/`. The `prefect` pin
-    moves together with `exclude-newer-package` in `pyproject.toml`.
+15. Bump every Dagster pin together: `dagster`, `dagster-dg-cli` and
+    `dagster-webserver` (1.X.Y; a Dagster library you add uses 0.X.Y). The
+    `prefect` pin moves together with `exclude-newer-package` in
+    `pyproject.toml`.
 16. Never commit `.env`, anything under `data/`, tokens or credentials. The
-    only credential in the repository is an obviously fake local Postgres
-    password in the example env files.
+    repository contains no credential.
 
 ## 9. Things that have bitten people
 
@@ -244,8 +240,8 @@ Dagster and Prefect accept most of these silently. Know them before you debug.
 | `dg launch --partition-range` is refused | It needs `BackfillPolicy.single_run()`. Backfills here are one run per day |
 | A partitioned asset in `daily_refresh` loads, then fails | `Cannot access partition_key for a non-partitioned run` |
 | A blocking check failed but the table changed | The check stops what is downstream; the checked table is already written |
-| A schedule or sensor never fires | It ships STOPPED, or (deployed) the daemon is down. A failed tick launches no run, so look at ticks, not runs |
-| A stopped daemon looks healthy | Dagster reports a daemon healthy for 30 minutes after its last heartbeat. `deploy/check.py` looks at heartbeat age |
+| A schedule or sensor never fires | It ships STOPPED, or (on a server) the daemon is not running. A failed tick launches no run, so look at ticks, not runs |
+| A stopped daemon looks healthy | Dagster reports a daemon healthy for 30 minutes after its last heartbeat. `make check` (`scripts/check.py`) looks at heartbeat age |
 | Days built earlier are not handed to Prefect | The handoff starts from when the sensor is switched on. It does not replay history. A day published again is handed off again |
 | The handoff sensor's ticks all read "Skipped" | Normal: it starts no Dagster run. The skip message lists the days handed off |
 | The flow fails with `NotPublished` | No record for that day (not built, or its check failed), or "changed after it was published": a later run rewrote the file and its check failed. Look at the latest Dagster run for the day |
@@ -257,8 +253,8 @@ Dagster and Prefect accept most of these silently. Know them before you debug.
 | `prefect server start` asks a question | The active profile names no server. The Makefile writes `data/prefect_home/profiles.toml` to prevent it |
 | A secret in `.env` arrives changed | make reads `.env` with its own rules (`$`, `#`, quotes). The Makefile no longer passes `.env` on: Dagster reads it itself, Prefect targets load it via `dotenv run`. make itself reads only DATA_ROOT, DAGSTER_HOME, DEV_HOST, DEV_PORT, LOCAL_PREFECT_PORT: keep those plain |
 | Run config "did nothing" | It was under the wrong asset name. An asset with no config accepts any config and ignores it; a misspelled field on the right asset is refused (`Received unexpected config entry`) |
-| The run-failure sensor misses a failed run | Runs of `dg launch` / `make backfill` carry no code location, and a run status sensor only reacts to runs of its own location (launched by the UI, a schedule, a sensor, the container stack) |
-| `make handoff-off` failed with HTTP 400 | Fixed: in 1.13.31 `stopSensor` takes the sensor state's id, not a selector. `deploy/sensor.py` looks the id up first |
+| The run-failure sensor misses a failed run | Runs of `dg launch` / `make backfill` carry no code location, and a run status sensor only reacts to runs of its own location (launched by the UI, a schedule or a sensor) |
+| `make handoff-off` failed with HTTP 400 | Fixed: in 1.13.31 `stopSensor` takes the sensor state's id, not a selector. `scripts/sensor.py` looks the id up first |
 | A Prefect flow timeout fires during an approval | `timeout_seconds` on a flow keeps counting while the run is Paused. Put timeouts on tasks |
 | `eager()` and a schedule on one asset | Not a double run: `eager()` ignores input updates from a run that also rebuilt the asset. It does run after a run that updates an input alone |
 | A UI will not open from Windows under WSL | It must listen on `0.0.0.0`. `make dev` and `make prefect-server` do this automatically under WSL |
@@ -270,19 +266,13 @@ commands here: the shell executes them. It has started servers by accident.
 
 Say so plainly when you rely on the second group.
 
-- **Run for real:** the local pipeline; the container stack on rootless
-  podman with podman-compose; the handoff by the serve path, the work-pool
-  path and the combined stack (the stack again on 2026-12-15 with the
-  publish step, from a fresh clone; its break-it cases not repeated); all
-  21 lab scenarios (8, 12, 13, 18 and 21 again after the
-  publish step and the guard change); `make install` + `make test` in a
-  `git archive` copy (no `.git`).
-- **Validated, not installed:** the systemd units (`systemd-analyze verify`,
-  and their commands started by hand).
-- **Schema-checked only:** the Helm values. They were never rendered with
-  `helm` and never run on a cluster.
-- **Not tested:** the GitHub Actions workflow; Docker Compose itself; Python other than 3.13; macOS and
-  Windows outside WSL; Prefect Cloud.
+- **Run for real:** the local pipeline; the handoff by the serve path and
+  the work-pool path; all 21 lab scenarios (8, 12, 13, 18 and 21 again
+  after the publish step and the guard change; 13 and 20 again with
+  `make check`); `make install` + `make test` in a `git archive` copy (no
+  `.git`).
+- **Not tested:** the GitHub Actions workflow; Python other than 3.13; macOS
+  and Windows outside WSL; Prefect Cloud.
 
 ## 11. Before you say you are done
 

@@ -27,7 +27,7 @@ that is not already in use: `make dev DEV_PORT=43150`. Fix the copy as you like;
 |---|---|
 | 1 | The code location does not load |
 | 2 | A stray asset appears in group 'default' |
-| 3 | The deploy fails at load after a tidy-up |
+| 3 | The release fails at load after a tidy-up |
 | 4 | Runs succeed but the Parquet files never appear |
 | 5 | Every day of the backfill writes 0 rows |
 | 6 | The first day of a backfill fails in the key check |
@@ -62,8 +62,8 @@ them). The copy's `.env` puts them on their own ports (Dagster's UI on
 scenario at a time, and stop its three commands (Ctrl-C) before `reset`.
 Prefect keeps its database in the copy's `data/`; `shell.env` stands in for
 a shell without the Makefile's settings (scenario 16) without touching
-`~/.prefect`. The two checks are `make prefect-check` and
-`make deploy-check CHECK_URL=http://127.0.0.1:47252`.
+`~/.prefect`. The two checks are `make prefect-check` and `make check`
+(in a copy, both read the copy's ports from its `.env`).
 
 ## A method for each attempt
 
@@ -127,6 +127,7 @@ dagster 1.13.31, and of prefect 3.9.8 in 13 to 21, trimmed of paths and
 timestamps), the documented fix, and the passing command afterwards.
 Scenarios 13, 18 and 21 were run again after the flow started reading only
 published days (`temperatures_published`), 8 after the guard's log level
-changed, and 12 to confirm it loads and then fails; the others quote output
-those changes did not touch. A Prefect scenario may have no edit (what breaks is
+changed, 12 to confirm it loads and then fails, and 13 and 20 when the
+health check became `make check`; the others quote output those changes
+did not touch. A Prefect scenario may have no edit (what breaks is
 how things are run); the test then checks only its text.
