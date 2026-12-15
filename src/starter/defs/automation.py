@@ -28,8 +28,10 @@ daily_schedule = dg.ScheduleDefinition(
 # rather than joining the unpartitioned daily_refresh by tag.
 temperatures_job = dg.define_asset_job(
     "temperatures_daily",
-    selection=dg.AssetSelection.assets("temperatures_landing", "temperatures"),
-    description="One day of temperatures, landing then clean, with the key check.",
+    selection=dg.AssetSelection.assets(
+        "temperatures_landing", "temperatures", "temperatures_published"
+    ),
+    description="One day of temperatures: landing, clean, the key check, then published.",
 )
 
 # Built from the job's partitions: at 07:00 UTC it requests the latest

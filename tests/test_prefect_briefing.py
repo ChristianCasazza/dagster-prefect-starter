@@ -19,7 +19,7 @@ from prefect.client.schemas.filters import FlowRunFilter, FlowRunFilterId
 from prefect.flow_runs import resume_flow_run
 from prefect.testing.utilities import prefect_test_harness
 
-from starter.shared import table_path
+from starter.shared import publish, table_path
 from starter_prefect.briefing import temperature_briefing
 
 SEED = Path(__file__).resolve().parents[1] / "seeds" / "temperatures.csv"
@@ -33,13 +33,17 @@ def harness():
 
 @pytest.fixture(scope="module")
 def roots(tmp_path_factory):
-    """Dagster's output for three days, written directly: these tests need no Dagster run."""
+    """Dagster's output for four days, written and published directly: these
+    tests need no Dagster run. 2026-12-06 is then overwritten, as a re-run
+    whose check failed would leave it."""
     data, actions = tmp_path_factory.mktemp("data"), tmp_path_factory.mktemp("actions")
     seed = pl.read_csv(SEED).with_columns(pl.col("date").str.to_date())
-    for day in ("2026-12-01", "2026-12-03", "2026-12-05"):
+    for day in ("2026-12-01", "2026-12-03", "2026-12-05", "2026-12-06"):
         path = table_path(data, "temperatures", day)
         path.parent.mkdir(parents=True, exist_ok=True)
         seed.filter(pl.col("date").cast(pl.Utf8) == day).write_parquet(path)
+        publish(data, "temperatures", day, rows=4, dagster_run_id="test-run")
+    seed.head(1).write_parquet(table_path(data, "temperatures", "2026-12-06"))
     mp = pytest.MonkeyPatch()
     mp.setenv("DATA_ROOT", str(data))
     mp.setenv("ACTIONS_ROOT", str(actions))
@@ -79,10 +83,18 @@ def test_first_delivery_fails_then_the_retry_succeeds(roots):
     assert ("deliver", 2) in task_runs(state.state_details.flow_run_id)  # attempt 2 succeeded
 
 
-def test_missing_day_fails_clearly(roots):
+def test_unpublished_day_fails_clearly(roots):
     state = temperature_briefing("2026-12-04", return_state=True)
     assert state.is_failed()
-    assert "Dagster has not produced temperatures for 2026-12-04 yet" in state.message
+    assert "temperatures 2026-12-04 is not published" in state.message
+
+
+def test_day_changed_after_publishing_is_refused(roots):
+    _, actions = roots
+    state = temperature_briefing("2026-12-06", return_state=True)
+    assert state.is_failed()
+    assert "changed after it was published" in state.message
+    assert not (actions / "briefings" / "2026-12-06.md").exists()
 
 
 def test_flagged_day_without_approval(roots):

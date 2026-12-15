@@ -10,6 +10,7 @@ no graph to declare: ordinary ``if``, ``for`` and return values decide what
 runs. Prefect records every flow and task run, with its state, in its API.
 """
 
+import io
 import shutil
 from datetime import date
 from pathlib import Path
@@ -22,7 +23,7 @@ from prefect.input import RunInput
 from prefect.runtime import task_run
 from prefect.states import Cancelled, State
 
-from starter.shared import actions_root, data_root, table_path
+from starter.shared import actions_root, data_root, read_published
 
 # The rule for an unusual reading: frost (a minimum below 0 C) or heat (a
 # maximum above 30 C). Simple on purpose; with the seed data, Berlin has
@@ -30,10 +31,6 @@ from starter.shared import actions_root, data_root, table_path
 FROST_C = 0.0
 HEAT_C = 30.0
 APPROVAL_TIMEOUT_S = 3600  # an unanswered pause fails the run after this
-
-
-class DayNotReady(FileNotFoundError):
-    """Dagster has not written the curated file for this day (yet)."""
 
 
 class Approval(RunInput):
@@ -49,13 +46,13 @@ def load_day(day: date) -> pl.DataFrame:
     """A task: one step of a flow. Prefect records its state (Running,
     Completed, Failed) and its logs; a raised exception fails the task and,
     since nothing catches it here, the flow."""
-    path = table_path(data_root(), "temperatures", day.isoformat())
-    if not path.exists():
-        raise DayNotReady(
-            f"{path} does not exist: Dagster has not produced temperatures for {day} yet "
-            f"(materialize it first: make backfill DAYS={day})"
-        )
-    return pl.read_parquet(path)
+    # Only a day Dagster has published: read_published raises NotPublished
+    # when the day has no record (not built, or its check failed) or when the
+    # file changed after it was checked. This holds however the flow was
+    # started: by the handoff event or by hand.
+    data, record = read_published(data_root(), "temperatures", day.isoformat())
+    print(f"{day}: {record['rows']} rows, published by Dagster run {record['dagster_run_id']}")
+    return pl.read_parquet(io.BytesIO(data))
 
 
 @task

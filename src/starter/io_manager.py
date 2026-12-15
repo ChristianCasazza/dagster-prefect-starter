@@ -19,7 +19,11 @@ class ParquetIOManager(dg.ConfigurableIOManager):
         partition = context.partition_key if context.has_partition_key else None
         path = self.storage.table_path(context.asset_key.to_user_string(), partition)
         path.parent.mkdir(parents=True, exist_ok=True)
-        obj.write_parquet(path)
+        # Write beside the target and rename: a crash mid-write leaves the
+        # previous file in place instead of half a new one.
+        temporary = path.with_suffix(".parquet.tmp")
+        obj.write_parquet(temporary)
+        temporary.replace(path)
         context.add_output_metadata(
             {"dagster/row_count": obj.height, "path": dg.MetadataValue.path(str(path))}
         )

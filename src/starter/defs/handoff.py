@@ -1,31 +1,32 @@
 """The handoff to Prefect: Dagster owns the data, Prefect the actions on it.
 
-``temperatures_to_prefect`` watches the daily-partitioned ``temperatures``
-asset. When a day is materialized AND its blocking key check passed in that
-run, it sends one custom event to the Prefect API, carrying the day. A
-Prefect deployment triggered by that event runs the briefing flow
+``temperatures_to_prefect`` watches ``temperatures_published``, the asset
+that records a day once its key check has passed. For each newly published
+day it sends one custom event to the Prefect API, carrying the day. A Prefect
+deployment triggered by that event runs the briefing flow
 (``starter_prefect``). Dagster does not know who listens.
 
+The sensor decides nothing about data quality. A day whose check failed is
+never published, so there is nothing for the sensor to see; and the flow
+itself refuses an unpublished day, however it was started.
+
 * Sensor type: a plain ``@dg.sensor`` reading the instance's materialization
-  records of ``temperatures`` in order, one record per materialized day.
-  (``asset_sensor`` reads only the latest materialization per tick, so a
-  seven-day backfill between two ticks would hand off one day;
-  ``multi_asset_sensor`` is superseded in Dagster 1.13 and manages its own
-  cursor.)
-* The check: the key check runs after the materialization, in the same run.
-  The sensor reads that run's check evaluation for the day; while the run is
-  still going it stops there and looks again next tick.
-* Cursor: the storage id of the last materialization dealt with. Each
-  materialization is handed off once (or skipped once, if its check failed).
-  A re-run that materializes a day again is new data and is handed off again.
-  The first tick starts the cursor at the last materialization before the
-  sensor was started: starting it does not replay history. Stopping and
-  starting it keeps the cursor, so days materialized while it was stopped
-  go out when it runs again.
+  records in order, one record per published day. (``asset_sensor`` reads
+  only the latest materialization per tick, so a seven-day backfill between
+  two ticks would hand off one day.)
+* Cursor: the storage id of the last record dealt with. Each publication is
+  handed off once. A re-run that publishes a day again is new data and is
+  handed off again. The first tick starts the cursor at the last record
+  before the sensor was started: starting it does not replay history.
+  Stopping and starting it keeps the cursor, so days published while it was
+  stopped go out when it runs again.
+* Ticks read "Skipped": Dagster records a tick as skipped whenever it starts
+  no Dagster run, and this sensor never starts one (its effect is the event).
+  The skip message says what was handed off.
 * Not configured: without ``PREFECT_API_URL`` every tick is skipped with
-  "Prefect not configured" and nothing is consumed; days materialized
-  meanwhile are handed off once it is set. Prefect itself is never imported
-  here (standard-library HTTP), so the code location loads without it.
+  "Prefect not configured" and nothing is consumed; days published meanwhile
+  are handed off once it is set. Prefect itself is never imported here
+  (standard-library HTTP), so the code location loads without it.
 * Alternative: set ``HANDOFF_DEPLOYMENT=<flow>/<deployment>`` and the sensor
   creates a run of that deployment directly instead of sending the event.
 
@@ -44,19 +45,11 @@ import dagster as dg
 
 from starter.shared import HANDOFF_EVENT, HANDOFF_RESOURCE
 
-TEMPERATURES = dg.AssetKey("temperatures")
-KEY_CHECK = dg.AssetCheckKey(TEMPERATURES, "temperatures_date_city_is_a_key")
-
-
-def key_check_result(instance: dg.DagsterInstance, run_id: str, day: str) -> str:
-    """'passed' or 'failed' from the run's check evaluation for this day;
-    'pending' while the run is still going; 'missing' if it ended without one."""
-    for entry in instance.all_logs(run_id, of_type=dg.DagsterEventType.ASSET_CHECK_EVALUATION):
-        evaluation = entry.dagster_event.asset_check_evaluation_data
-        if evaluation.asset_check_key == KEY_CHECK and evaluation.partition == day:
-            return "passed" if evaluation.passed else "failed"
-    run = instance.get_run_by_id(run_id)
-    return "pending" if run and not run.is_finished else "missing"
+PUBLISHED = dg.AssetKey("temperatures_published")
+# A sensor tick must finish within 60 seconds. At most 10 days per tick, each
+# call given 5 seconds, stays inside that; the rest go out on the next tick.
+DAYS_PER_TICK = 10
+CALL_TIMEOUT_S = 5
 
 
 def prefect_api(method: str, path: str, body=None):
@@ -68,7 +61,7 @@ def prefect_api(method: str, path: str, body=None):
     url = os.environ["PREFECT_API_URL"].rstrip("/") + path
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data, headers, method=method)
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with urllib.request.urlopen(request, timeout=CALL_TIMEOUT_S) as response:
         return json.loads(response.read() or b"null")
 
 
@@ -100,12 +93,12 @@ def hand_off(day: str, run_id: str) -> str:
     name="temperatures_to_prefect",
     minimum_interval_seconds=30,
     default_status=dg.DefaultSensorStatus.STOPPED,
-    description="Hands each checked day of temperatures to Prefect (event to $PREFECT_API_URL).",
+    description="Hands each published day of temperatures to Prefect (event to $PREFECT_API_URL).",
 )
 def temperatures_to_prefect(context: dg.SensorEvaluationContext):
     if context.cursor is None:  # first tick ever: skip what existed when it was started
         before = dg.AssetRecordsFilter(
-            asset_key=TEMPERATURES, before_timestamp=context.last_sensor_start_time
+            asset_key=PUBLISHED, before_timestamp=context.last_sensor_start_time
         )
         latest = context.instance.fetch_materializations(before, limit=1).records  # newest first
         context.update_cursor(str(latest[0].storage_id if latest else 0))
@@ -115,16 +108,11 @@ def temperatures_to_prefect(context: dg.SensorEvaluationContext):
             "Nothing handed off; new days wait until it is set."
         )
     handed = []
-    after = dg.AssetRecordsFilter(asset_key=TEMPERATURES, after_storage_id=int(context.cursor))
-    for record in context.instance.fetch_materializations(after, limit=100, ascending=True).records:
+    after = dg.AssetRecordsFilter(asset_key=PUBLISHED, after_storage_id=int(context.cursor))
+    new = context.instance.fetch_materializations(after, limit=DAYS_PER_TICK, ascending=True)
+    for record in new.records:
         day = record.partition_key
-        result = key_check_result(context.instance, record.run_id, day)
-        if result == "pending":
-            break  # the run that wrote this day is still going: look again next tick
-        if result == "passed":
-            context.log.info(f"{day}: {hand_off(day, record.run_id)}")
-            handed.append(day)
-        else:
-            context.log.warning(f"{day}: key check {result} in run {record.run_id}; not handed off")
+        context.log.info(f"{day}: {hand_off(day, record.run_id)}")
+        handed.append(day)
         context.update_cursor(str(record.storage_id))
     return dg.SkipReason(f"Handed off to Prefect: {', '.join(handed) or 'nothing new'}.")

@@ -48,6 +48,7 @@ def test_definitions_load(defs):
         "cities_by_continent",
         "temperatures_landing",
         "temperatures",
+        "temperatures_published",
     }
     checks = {k.name for k in graph.asset_check_keys}
     assert checks == {
