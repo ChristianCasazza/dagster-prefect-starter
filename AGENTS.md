@@ -1,126 +1,271 @@
-# Working in this repository (for AI assistants)
+# Agent guide
 
-A plain-Dagster starter: seed CSVs -> landing -> clean -> serving, Parquet
-files under `data/warehouse/`, DuckDB for SQL, plus one daily-partitioned
-dataset (`temperatures`) with its own job, schedule and backfill. Standard
-Dagster 1.13 APIs only; there is no helper library. Read `README.md` first;
-the longer guide is `docs/guide/index.html`.
+Read this file first. It tells you what the repository is, how it fits
+together, where each kind of change goes, and what has bitten people before.
+`README.md` is the human quick start; `docs/guide/index.html` teaches the
+concepts; this file is the working map.
 
-## Commands
+## 1. What this is
+
+A small, complete data project that runs offline:
+
+- **Dagster owns the data.** Three seed CSVs become checked Parquet tables:
+  landing -> clean -> serving. Standard Dagster 1.13 APIs only. There is no
+  helper library and no factory layer, on purpose.
+- **Prefect owns the actions (optional).** One flow, downstream of Dagster,
+  turns a day of clean temperatures into a briefing that a person approves.
+- **They meet at one event.** A Dagster sensor tells Prefect a day is ready,
+  only after that day's check passed.
+
+The rule that decides where new work goes: **a dataset others will query is
+a Dagster asset; an action in the world is a Prefect flow.**
+
+Everything else in the repository exists to run, deploy, verify or practise
+on that small project.
+
+## 2. How the data flows
+
+```
+seeds/*.csv
+   |                                   Dagster (src/starter)
+   v
+landing   countries_landing, cities_landing      one @multi_asset, AssetSpecs
+          temperatures_landing                   one partition per day
+   |      (write guard: refuse 0 rows or a >50% shrink)
+   v
+clean     countries, cities, temperatures        typed columns, key check each
+   |      (write guard again; blocking checks stop what is downstream)
+   v
+serving   capital_cities                         DuckDB SQL over the Parquet
+          cities_by_continent                    one partition per continent
+
+clean temperatures for a day, check passed
+   |      sensor temperatures_to_prefect (ships STOPPED)
+   v      event "dagster.temperatures.day_ready" -> Prefect API
+                                       Prefect (src/starter_prefect)
+flow daily-temperature-briefing(day)
+   load_day -> assess_city per city -> pause for approval if flagged
+   -> write_briefing -> deliver (retries)
+   writes only under data/actions/
+```
+
+| Kind | Names |
+|---|---|
+| Assets (8) | `countries_landing`, `cities_landing`, `temperatures_landing`, `countries`, `cities`, `temperatures`, `capital_cities`, `cities_by_continent` |
+| Checks (3) | `countries_iso3_is_a_key` (blocking), `cities_keys_not_null`, `temperatures_date_city_is_a_key` (blocking, per day) |
+| Jobs | `daily_refresh` (every asset tagged `cadence=daily`), `temperatures_daily` (one day per run) |
+| Schedules | `daily_refresh_schedule` 06:00 UTC, `temperatures_daily_schedule` 07:00 UTC. Both ship STOPPED |
+| Sensors | `serving_automation_sensor` (evaluates `AutomationCondition.eager()` on serving), `temperatures_to_prefect` (the handoff). Both ship STOPPED |
+| Partitions | `temperatures*`: daily, 2026-12-01 to 2026-12-07. `cities_by_continent`: six static keys |
+| Prefect | flow `daily-temperature-briefing`, deployment `served` (or the work-pool one in `prefect.yaml`), no schedule: the event starts it |
+
+Outputs: `data/warehouse/<asset>.parquet`, or
+`data/warehouse/<asset>/<partition>.parquet`. Run history:
+`data/dagster_home/`. Prefect state: `data/prefect_home/`. Prefect outputs:
+`data/actions/`. All of `data/` is gitignored and safe to delete with
+`make clean-data`.
+
+## 3. Map of the repository
+
+| Path | What it is |
+|---|---|
+| `src/starter/definitions.py` | The code location. Loads everything under `defs/` |
+| `src/starter/shared.py` | Paths and the handoff event name. Imports neither orchestrator |
+| `src/starter/resources.py` | `LocalStorage`, the one `ConfigurableResource` |
+| `src/starter/io_manager.py` | `ParquetIOManager`, written out in full |
+| `src/starter/guards.py` | `guard_row_count`, the write guard |
+| `src/starter/defs/resources.py` | Registers `storage` and `io_manager` |
+| `src/starter/defs/landing/` | `seeds.py` (multi-asset), `temperatures.py` (daily partitions, defines `DAYS`) |
+| `src/starter/defs/clean/` | One file per dataset: the asset and its key check |
+| `src/starter/defs/serving/` | `capital_cities.py` + `.sql`, `cities_by_continent.py` |
+| `src/starter/defs/automation.py` | Jobs, schedules, the automation sensor |
+| `src/starter/defs/handoff.py` | The sensor that hands checked days to Prefect |
+| `src/starter_prefect/` | `briefing.py` (the flow), `serve.py` (serve it with its event trigger) |
+| `prefect.yaml` | The work-pool deployment of the same flow |
+| `seeds/` | The three input CSVs |
+| `tests/` | See section 7 |
+| `scripts/run_summary.py` | Prints what a run did; `dg launch` itself prints nothing |
+| `deploy/` | Container stack (`compose.yaml`, `Dockerfile`, `dagster.yaml`, `workspace.yaml`), `compose.prefect.yaml`, health checks `check.py` and `check_prefect.py`, `sensor.py` (start/stop a sensor over the API) |
+| `deploy/systemd/`, `deploy/kubernetes/` | Unit templates; Helm values |
+| `practice/` | The break-it lab: `lab.py`, `scenarios.py` (20 scenarios) |
+| `docs/guide/` | The concept guide, a static page |
+| `.agents/skills/asset-builder/` | Step-by-step for adding a dataset, check, partition, schedule or resource |
+
+About 860 lines of Python and SQL under `src/`. Keep it small: this is a
+starter people read end to end.
+
+## 4. First five minutes
+
+```bash
+make install      # deps, a local Dagster instance, .env with an absolute DAGSTER_HOME
+make check-defs   # "All definitions loaded successfully."
+make test         # 54 passed, 1 skipped without Prefect; 60 passed with it
+make data         # build every table; prints a summary per run
+make runs         # recent runs and their status
+```
+
+If those pass, the repository is healthy. Then read `src/starter/` in the
+order of the table in section 3.
+
+## 5. Commands
 
 | Task | Command |
 |---|---|
-| Install | `make install` (`uv sync`, the instance, `.env` with an absolute `DAGSTER_HOME`) |
-| Load the definitions | `make check-defs` (`uv run dg check defs`) |
-| List assets, checks, jobs | `uv run dg list defs` |
-| Run assets | `uv run dg launch --assets a,b` (selection syntax works: `group:clean`) |
-| Run a partition | `uv run dg launch --assets cities_by_continent --partition europe` |
-| Run the daily job | `uv run dg launch --job daily_refresh` |
-| Run one day | `uv run dg launch --job temperatures_daily --partition 2026-12-03` |
-| Backfill days | `make backfill` (every day) or `make backfill DAYS="2026-12-03 2026-12-04"` |
-| Everything | `make materialize backfill` |
-| Tests | `make test` (`uv run pytest`) |
-| Lint | `make lint` (ruff check + ruff format --check) |
-| Look at outputs | `make query SQL="SELECT * FROM 'data/warehouse/countries.parquet'"` |
-| Container deployment | `make deploy-up`, `make deploy-ps`, `make deploy-logs SERVICE=...`, `make deploy-clean` |
-| Verify a deployment | `make deploy-check` (`CHECK_URL=http://127.0.0.1:3000` for `make dev`) |
-| Break-it lab | `make lab ARGS=list`, `make lab ARGS="start 3"` |
-| Prefect (optional) | `make prefect-server`, `make prefect-serve`, `make dev-handoff`, `make handoff-on`, `make prefect-check` |
-| Prefect tests | `uv sync --group prefect` then `make test` (skipped without the group) |
-| Stack with Prefect | `make deploy-prefect-up`, `make deploy-prefect-check`, `make deploy-prefect-clean` |
+| Build everything | `make data` (= `make materialize`, then `make backfill`) |
+| Countries, cities, serving | `make materialize` |
+| Temperatures, every day or some | `make backfill` / `make backfill DAYS="2026-12-03 2026-12-04"` |
+| One job / one day / one partition | `uv run dg launch --job daily_refresh` / `--job temperatures_daily --partition 2026-12-03` / `--assets cities_by_continent --partition europe` |
+| What did the last run do | `uv run python scripts/run_summary.py` (`--job X --partition P`), `make runs` |
+| List definitions | `uv run dg list defs` |
+| Look at an output | `make query SQL="SELECT * FROM 'data/warehouse/countries.parquet'"` |
+| Dagster UI | `make dev` -> `http://localhost:3000` |
+| Tests / lint / format | `make test` / `make lint` / `make format` |
+| Start over | `make clean-data` |
+| Container stack | `make deploy-up` (UI on port 43117), `deploy-ps`, `deploy-logs SERVICE=daemon`, `deploy-check`, `deploy-down`, `deploy-clean` |
+| Health check against `make dev` | `make deploy-check CHECK_URL=http://127.0.0.1:3000` |
+| Break-it lab | `make lab`, `make lab ARGS="start 3"`, then `hint 3`, `solve 3`, `reset 3` |
+| Prefect server + flow | `make prefect-server` (UI on port 47231), `make prefect-serve` |
+| Run the flow by hand | `make prefect-run DAY=2026-12-04`, `make prefect-runs`, `make prefect-approve RUN=<id>` |
+| Automatic handoff | `make dev-handoff`, `make handoff-on`, then build a day |
+| Prefect health | `make prefect-check` |
+| Stack with Prefect | `make deploy-prefect-up`, `deploy-prefect-check`, `deploy-prefect-clean` |
 
-Use `uv` (never pip or poetry). Run commands from the repository root: the
-Makefile sets `DATA_ROOT` and `DAGSTER_HOME` under `./data`, and Dagster's CLI
-reads `DAGSTER_HOME` from `.env` in the current directory. Without it every
-command uses a temporary instance, and the write guard logs
-`no earlier row count in this Dagster instance, shrink check skipped`.
-`dg launch --partition-range` fails here: it needs
-`BackfillPolicy.single_run()` on every selected asset, which these assets do
-not use.
+Use `uv`, never pip or poetry. Run everything from the repository root.
 
-## Where things go
+## 6. Where a change goes
 
-- A new input: `src/starter/defs/landing/` (a seed entry in `seeds.py`, or
-  one module per API source). Data that arrives by day: copy
-  `landing/temperatures.py`.
-- A new dataset: `src/starter/defs/clean/<name>.py`: a `COLUMNS` contract,
-  one `@asset`, `guard_row_count` before returning, an `@asset_check` on the
-  key with `key` in its name.
-- A derived table: `src/starter/defs/serving/` (SQL with DuckDB, or Polars).
-- Jobs, schedules, sensors: `src/starter/defs/automation.py`.
-- Resources: classes in `src/starter/resources.py`, registered in
-  `src/starter/defs/resources.py`.
-- Tests: `tests/`. Every new asset gets at least one assertion on its output;
-  `tests/test_conventions.py` checks the rules below on every asset.
-- Deployment: `deploy/` (container stack, `check.py`), `deploy/systemd/`,
-  `deploy/kubernetes/`. These are outside `src/`; keep `src/` free of
-  deployment code. The instance config is `deploy/dagster.yaml`; the image
-  installs the `deploy` dependency group from `uv.lock`.
-- The break-it lab: `practice/`. A scenario is one `Scenario` in
-  `practice/scenarios.py`; its edits apply to a copy, never to the tree.
-  Prefect scenarios carry `prefect=True` and run on ports 47251/47252.
-- Prefect (optional): flows in `src/starter_prefect/`, the work-pool
-  deployment in `prefect.yaml`, the handoff sensor in
-  `src/starter/defs/handoff.py`, paths and the event name in
-  `src/starter/shared.py` (imports neither orchestrator).
+| You are adding | Put it in | And remember |
+|---|---|---|
+| A new seed table | `seeds/`, an entry in `defs/landing/seeds.py` | Landing keeps every column as text |
+| Data that arrives by day | Copy `defs/landing/temperatures.py` | Its own partitioned job and schedule |
+| A clean dataset | `defs/clean/<name>.py` | `COLUMNS` contract, `guard_row_count`, a check with `key` in its name |
+| A derived table | `defs/serving/` | SQL with DuckDB or Polars; `deps=[...]` for SQL assets |
+| A job, schedule or sensor | `defs/automation.py` | Ships STOPPED |
+| A resource | Class in `resources.py`, registered in `defs/resources.py` | Tests swap it for a temporary one |
+| An action on finished data | A flow in `src/starter_prefect/` | Reads via `starter.shared`, writes under `actions_root()` |
+| A deployment change | `deploy/` | Never put deployment code in `src/` |
+| A practice scenario | One `Scenario` in `practice/scenarios.py` | Reproduce it for real; quote the real output |
 
-## Rules
+The `asset-builder` skill has the step-by-step for the Dagster rows.
 
-1. Everything at module scope under `defs/` is registered by
-   `load_from_defs_folder`, including specs in lists and private names. Build
-   templates and intermediate specs inside functions; never import an asset
-   object from one `defs/` module into another (refer to it by key, or import
-   a constant such as `DAYS`).
-2. Set `group_name` to the layer (`landing`, `clean`, `serving`), a
-   `description`, `kinds`, and `dagster/column_schema` for clean tables.
-   Every clean table has a check with `key` in its name. A misspelled key in
-   `deps=[...]` does not fail the load (it becomes an external asset in group
-   `default`); `tests/test_conventions.py` catches it.
-3. Unpartitioned assets that refresh daily get `tags={"cadence": "daily"}`;
-   do not add them to jobs by name. A job may contain only assets with the
-   same partitions, so a partitioned dataset gets its own job (listed by key)
-   and `dg.build_schedule_from_partitioned_job`.
-4. Schedules and sensors ship `STOPPED`.
-5. Paths come from `LocalStorage`; never hard-code `data/` in an asset.
-6. Return Polars DataFrames from assets that should be stored by the IO
-   manager. A spec-based `@multi_asset` output needs
-   `.with_io_manager_key("io_manager")` on its spec, or it may only yield
-   `MaterializeResult`. Keep `io_manager` registered: without it Dagster
-   silently pickles outputs into the instance's storage.
-7. Call `guard_row_count` before returning from landing and clean assets
-   (in a `@multi_asset`, pass `key=`). A check on a partitioned asset takes
-   the same `partitions_def=`, or it loads every partition.
-8. Inputs must stay offline-capable: tests use seeds, never the network. A
-   network source gets a resource and a test that swaps the resource.
-9. Verify a Dagster API against the installed package
-   (`uv run python -c "import dagster as dg, inspect; print(inspect.signature(dg.X))"`)
-   before using it; do not rely on memory. Polars is 2.x here (for example,
-   parse dates with `str.to_date()`, not `cast(pl.Date)`).
-10. Before you report done: `make check-defs`, `make test`, `make lint`, and a
-    real `dg launch` of what you added.
-11. Never commit `.env`, data files, tokens or credentials.
-12. Bump every Dagster pin together: `dagster`, `dagster-dg-cli`,
-    `dagster-webserver` (1.X.Y) and `dagster-postgres`, `dagster-k8s`
-    (0.X.Y) in `pyproject.toml`, and the chart `--version` in
-    `deploy/kubernetes/`. Then `make deploy-up` and `make deploy-check`.
-13. When you change something a lab scenario edits, `make test` fails in
-    `tests/test_practice_lab.py`: update the scenario's edit and its quoted
-    output in `practice/scenarios.py` (run it with `make lab`).
-14. Dagster owns the data, Prefect the actions: a dataset others query is a
-    Dagster asset; an action in the world is a Prefect flow. Prefect flows
-    read Dagster's files through `starter.shared` and write only under
-    `ACTIONS_ROOT`. Never import `prefect` from `src/starter` (the code
-    location and the deploy image must work without it), never rewrite
-    Dagster assets as flows.
-15. Every Prefect command gets `PREFECT_API_URL` explicitly (else it runs
-    against a temporary server) and `PREFECT_HOME` under `data/` (the
-    Makefile does both, and turns telemetry off). Prefect deployments ship
-    with no schedule: the handoff event starts them. Verify a Prefect API
-    against the installed 3.9.8 before using it; the `prefect` pin moves
-    together with `exclude-newer-package` in `pyproject.toml`.
+## 7. Tests
 
-## Skills
+| File | What it protects |
+|---|---|
+| `test_starter.py` | Definitions load; jobs run end to end; partitions; the write guard |
+| `test_conventions.py` | Every asset is in `landing`, `clean` or `serving`; has a description; clean tables have a key check; `io_manager` is the Parquet one |
+| `test_handoff.py` | The sensor: what is handed off, skipped, or retried |
+| `test_prefect_briefing.py` | The flow. Skipped when Prefect is not installed |
+| `test_deploy_check.py`, `test_deploy_check_prefect.py` | The health checks' logic, with canned answers |
+| `test_practice_lab.py` | Every lab scenario's edit still applies to the current tree |
 
-- `.agents/skills/asset-builder/`: step-by-step for adding a dataset, a
-  check, a partition, a schedule, a backfill or a resource in this
-  repository's style.
+Tests use the seeds and temporary folders: no network, no running server.
+To run the Prefect tests: `uv sync --group prefect`, then `make test`.
+
+## 8. Rules
+
+**Dagster definitions**
+
+1. Everything at module scope under `defs/` is registered, including specs
+   in lists and private names. Build templates and intermediate specs inside
+   functions. Never import an asset object from one `defs/` module into
+   another: refer to it by key, or import a constant such as `DAYS`.
+2. Every asset sets `group_name` to its layer (`landing`, `clean`,
+   `serving`), a `description` and `kinds`. Clean tables also set
+   `dagster/column_schema`.
+3. Every clean table has a check with `key` in its name. A check on a
+   partitioned asset takes the same `partitions_def=`, or it loads every
+   partition.
+4. Call `guard_row_count` before returning from landing and clean assets.
+   In a `@multi_asset`, pass `key=`.
+5. Paths come from `LocalStorage` or `starter.shared`. Never hard-code
+   `data/` in an asset.
+6. Return a Polars DataFrame from an asset the IO manager should store. A
+   spec-based `@multi_asset` output needs
+   `.with_io_manager_key("io_manager")` on its spec.
+7. Unpartitioned assets that refresh daily get `tags={"cadence": "daily"}`;
+   the job selects by tag, so do not add them to jobs by name. A partitioned
+   dataset gets its own job and `dg.build_schedule_from_partitioned_job`.
+8. Schedules and sensors ship `STOPPED`.
+
+**Dagster and Prefect together**
+
+9. Never import `prefect` from `src/starter`. The code location and the
+   deploy image must work without it. The sensor talks to Prefect with the
+   standard library.
+10. Never rewrite a Dagster asset as a flow, and never let a flow write
+    into `data/warehouse/`.
+11. Every Prefect command needs `PREFECT_API_URL` and a `PREFECT_HOME` under
+    `data/`. The Makefile sets both and turns telemetry off; use its
+    targets. Prefect deployments here have no schedule.
+
+**Working practice**
+
+12. Verify an API against the installed package before using it, for both
+    Dagster 1.13.31 and Prefect 3.9.8. Do not rely on memory. Polars is 2.x
+    here (parse dates with `str.to_date()`, not `cast(pl.Date)`).
+13. Inputs stay offline-capable. A network source gets a resource and a
+    test that swaps the resource.
+14. If you change something a lab scenario edits, `test_practice_lab.py`
+    fails: update that scenario's edit and its quoted output.
+15. Bump every Dagster pin together: `dagster`, `dagster-dg-cli`,
+    `dagster-webserver` (1.X.Y), `dagster-postgres`, `dagster-k8s` (0.X.Y),
+    and the chart `--version` in `deploy/kubernetes/`. The `prefect` pin
+    moves together with `exclude-newer-package` in `pyproject.toml`.
+16. Never commit `.env`, anything under `data/`, tokens or credentials. The
+    only credential in the repository is an obviously fake local Postgres
+    password in the example env files.
+
+## 9. Things that have bitten people
+
+Dagster and Prefect accept most of these silently. Know them before you debug.
+
+| Symptom | Cause |
+|---|---|
+| A stray asset appears in group `default` | A misspelled key in `deps=[...]` becomes an external asset. `test_conventions.py` catches it; `dg check defs` does not |
+| Runs succeed but no Parquet file appears | `io_manager` is not registered, so outputs are pickled into `data/dagster_home/storage/` |
+| The guard lets a shrunken table through | No run history: `DAGSTER_HOME` is unset, so each command used a temporary instance. It logs `shrink check skipped` |
+| `dg launch` prints nothing | Normal on success. Use `scripts/run_summary.py` or `make runs` |
+| `dg launch --partition-range` is refused | It needs `BackfillPolicy.single_run()`. Backfills here are one run per day |
+| A partitioned asset in `daily_refresh` loads, then fails | `Cannot access partition_key for a non-partitioned run` |
+| A blocking check failed but the table changed | The check stops what is downstream; the checked table is already written |
+| A schedule or sensor never fires | It ships STOPPED, or (deployed) the daemon is down. A failed tick launches no run, so look at ticks, not runs |
+| A stopped daemon looks healthy | Dagster reports a daemon healthy for 30 minutes after its last heartbeat. `deploy/check.py` looks at heartbeat age |
+| Days built earlier are not handed to Prefect | The handoff starts from when the sensor is switched on. It does not replay history. A re-run of a day is handed off again |
+| The Prefect dashboard is empty | Nothing is serving the flow, or no run has started. The server alone registers nothing |
+| A Prefect run sits Late | No process is serving the deployment, or the worker is on another pool |
+| A run seems to hang | It is Paused, waiting for approval. Most seed days flag a frost reading |
+| A paused deployment still runs | Pausing stops schedules only; the event trigger still fires |
+| The flow ran but the dashboard shows nothing | `PREFECT_API_URL` was unset, so the run went to a temporary server |
+| `prefect server start` asks a question | The active profile names no server. The Makefile writes `data/prefect_home/profiles.toml` to prevent it |
+| A UI will not open from Windows under WSL | It must listen on `0.0.0.0`. `make dev` and `make prefect-server` do this automatically under WSL |
+
+Do not put backticks inside a double-quoted shell string when you run
+commands here: the shell executes them. It has started servers by accident.
+
+## 10. What has been run, and what has not
+
+Say so plainly when you rely on the second group.
+
+- **Run for real:** the local pipeline; the container stack on rootless
+  podman with podman-compose; the handoff by the serve path, the work-pool
+  path and the combined stack; all 20 lab scenarios.
+- **Validated, not installed:** the systemd units (`systemd-analyze verify`,
+  and their commands started by hand).
+- **Schema-checked only:** the Helm values. They were never rendered with
+  `helm` and never run on a cluster.
+- **Not tested:** Docker Compose itself; Python other than 3.13; macOS and
+  Windows outside WSL; Prefect Cloud.
+
+## 11. Before you say you are done
+
+1. `make check-defs`
+2. `make test` (with `uv sync --group prefect` first if you touched Prefect)
+3. `make lint`
+4. A real run of what you changed (`make data`, or the specific
+   `dg launch`), and read its summary.
+5. Update this file, `README.md` and the guide if you changed a name, a
+   command or a behaviour described in them.
+6. Stop every server you started, and leave `git status` clean.
+
+Report what you ran and what you did not.
