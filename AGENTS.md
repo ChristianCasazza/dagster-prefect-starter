@@ -24,8 +24,8 @@ The rule that decides where new work goes: **a dataset others will query is
 a Dagster asset; an action in the world is a Prefect flow.**
 
 Everything else in the repository exists to run, verify or practise on that
-small project. Deployment material (a container stack, systemd units, Helm
-values) was removed for now and is kept at git tag `with-deploy`.
+small project. It has no deployment material (containers, systemd,
+Kubernetes): it runs locally with `make dev`.
 
 ## 2. How the data flows
 
@@ -98,7 +98,7 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | `scripts/sensor.py` | Start/stop a sensor over the webserver's API; stop looks up the sensor's state id first |
 | `practice/` | The break-it lab: `lab.py`, `scenarios.py` (21 scenarios; each has an `area`, printed by `solve` only). `tickets/`: 8 support tickets to diagnose by reading (`ticket.md`, real attached output, `reply.md` left empty for the owner, `answer.md`) |
 | `docs/guide/` | The concept guide, a static page; excerpts marked `data-source="<file>"` are tested against that file |
-| `.github/workflows/ci.yml` | Lint, check-defs, tests without and with Prefect; on pull requests and by hand only. Never run |
+| `.github/workflows/ci.yml` | Lint, check-defs, tests without and with Prefect; on pull requests and by hand only |
 | `.agents/skills/asset-builder/` | Step-by-step for adding a dataset, check, partition, schedule or resource |
 
 About 1,060 lines of Python and SQL under `src/`. Keep it small: this is a
@@ -271,7 +271,7 @@ Say so plainly when you rely on the second group.
   after the publish step and the guard change; 13 and 20 again with
   `make check`); `make install` + `make test` in a `git archive` copy (no
   `.git`).
-- **Not tested:** the GitHub Actions workflow; Python other than 3.13; macOS
+- **Not tested:** Python other than 3.13; macOS
   and Windows outside WSL; Prefect Cloud.
 
 ## 11. Before you say you are done

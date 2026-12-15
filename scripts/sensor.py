@@ -41,7 +41,7 @@ def graphql(url: str, query: str, variables: dict) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://127.0.0.1:3000", help="webserver base URL")
-    parser.add_argument("--location", default="dagster_builder")
+    parser.add_argument("--location", default="dagster_prefect_starter")
     parser.add_argument("action", choices=["start", "stop"])
     parser.add_argument("sensor")
     args = parser.parse_args(argv)

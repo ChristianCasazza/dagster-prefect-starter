@@ -12,7 +12,7 @@ The time zone is not the cause: `build_schedule_from_partitioned_job` and
 `ScheduleDefinition(execution_timezone="UTC")` compute ticks in UTC whatever
 the machine's zone. The code-location-name warnings are a red herring too:
 `-m starter.definitions` names the location after the module, while the
-project's `pyproject.toml` calls it `dagster_builder`. That is cosmetic here.
+customer's `pyproject.toml` calls it `dagster_builder`. That is cosmetic here.
 
 ## The evidence line
 

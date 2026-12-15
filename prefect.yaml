@@ -8,7 +8,7 @@
 # does). The deployment and the trigger are the same as the served ones;
 # run one of the two ways at a time, or one event starts two runs.
 
-name: dagster-builder
+name: dagster-prefect-starter
 prefect-version: 3.9.8
 
 # No build or push: a process worker on this machine runs the code in place.

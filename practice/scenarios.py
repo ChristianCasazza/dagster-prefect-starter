@@ -93,7 +93,7 @@ SCENARIOS = [
             module is `starter.guards`.
 
             Evidence: `make check-defs` fails with
-              ERROR - Validation failed for code location dagster_builder:
+              ERROR - Validation failed for code location dagster_prefect_starter:
               ModuleNotFoundError: No module named 'starter.guard'
             and the last frame of the trace is
               from starter.guard import guard_row_count

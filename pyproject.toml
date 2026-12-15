@@ -1,5 +1,5 @@
 [project]
-name = "dagster-builder"
+name = "dagster-prefect-starter"
 version = "0.1.0"
 description = "A small, plain-Dagster starter: seed files to Parquet to a DuckDB SQL view, with checks, partitions, a schedule and tests."
 readme = "README.md"
@@ -51,7 +51,7 @@ root_module = "starter"
 code_location_target_module = "starter.definitions"
 # The location name in the UI. Without it, dg uses the folder name, which
 # changes with wherever the project is checked out.
-code_location_name = "dagster_builder"
+code_location_name = "dagster_prefect_starter"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

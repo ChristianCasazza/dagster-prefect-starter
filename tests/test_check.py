@@ -21,7 +21,7 @@ def answer(*, location_error=None, heartbeat_age=10, runs=(), schedule=None, sen
         "workspaceOrError": {
             "locationEntries": [
                 {
-                    "name": "dagster_builder",
+                    "name": "dagster_prefect_starter",
                     "loadStatus": "LOADED",
                     "locationOrLoadError": error or {"__typename": "RepositoryLocation"},
                 }
@@ -44,7 +44,7 @@ def answer(*, location_error=None, heartbeat_age=10, runs=(), schedule=None, sen
         "repositoriesOrError": {
             "nodes": [
                 {
-                    "location": {"name": "dagster_builder"},
+                    "location": {"name": "dagster_prefect_starter"},
                     "schedules": [{"name": "daily_refresh_schedule", "scheduleState": schedule}],
                     "sensors": [{"name": "serving_automation_sensor", "sensorState": sensor}],
                 }
@@ -62,7 +62,7 @@ def test_healthy():
     result = check.summarize(answer(runs=[run("SUCCESS")]), 24, NOW)
     assert result["problems"] == [] and result["warnings"] == []
     assert result["runs"] == {"SUCCESS": 1}
-    assert result["locations"] == {"dagster_builder": "loaded"}
+    assert result["locations"] == {"dagster_prefect_starter": "loaded"}
     assert check.report(result, 24).endswith("OK")
 
 
@@ -70,7 +70,7 @@ def test_location_error_first_line_only():
     message = "DagsterUserCodeUnreachableError: Could not reach user code server.\n\nStack..."
     result = check.summarize(answer(location_error=message), 24, NOW)
     assert result["problems"] == [
-        "location dagster_builder: DagsterUserCodeUnreachableError: "
+        "location dagster_prefect_starter: DagsterUserCodeUnreachableError: "
         "Could not reach user code server."
     ]
 

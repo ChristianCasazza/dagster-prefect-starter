@@ -13,7 +13,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-08T13:57:58.353137134Z"
+exclude-newer = "2026-12-08T14:41:45.769705857Z"
 exclude-newer-span = "P1W"
 
 [options.exclude-newer-package]
@@ -703,45 +703,6 @@ wheels = [
 ]
 
 [[package]]
-name = "dagster-builder"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "dagster" },
-    { name = "duckdb" },
-    { name = "polars" },
-    { name = "pyarrow" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "dagster-dg-cli" },
-    { name = "dagster-webserver" },
-    { name = "pytest" },
-    { name = "ruff" },
-]
-prefect = [
-    { name = "prefect" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "dagster", specifier = "==1.13.31" },
-    { name = "duckdb", specifier = ">=1.5,<2" },
-    { name = "polars", specifier = ">=1.8" },
-    { name = "pyarrow", specifier = ">=17" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "dagster-dg-cli", specifier = "==1.13.31" },
-    { name = "dagster-webserver", specifier = "==1.13.31" },
-    { name = "pytest", specifier = ">=8.0" },
-    { name = "ruff", specifier = ">=0.7.0" },
-]
-prefect = [{ name = "prefect", specifier = "==3.9.8" }]
-
-[[package]]
 name = "dagster-cloud-cli"
 version = "1.13.31"
 source = { registry = "https://pypi.org/simple" }
@@ -834,6 +795,45 @@ sdist = { url = "https://files.pythonhosted.org/packages/cd/dc/c998670676abf7c22
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f5/e0/80037ea6c814d500e00466f390e3de930d44538761581e98543cf3e64dc4/dagster_pipes-1.13.31-py3-none-any.whl", hash = "sha256:45390308dfc0d9ad534e13a17c3c306649e7a5dadce9d122f8123447d453489d", size = 21183, upload-time = "2026-11-19T21:42:54.531Z" },
 ]
+
+[[package]]
+name = "dagster-prefect-starter"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "dagster" },
+    { name = "duckdb" },
+    { name = "polars" },
+    { name = "pyarrow" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "dagster-dg-cli" },
+    { name = "dagster-webserver" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+prefect = [
+    { name = "prefect" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dagster", specifier = "==1.13.31" },
+    { name = "duckdb", specifier = ">=1.5,<2" },
+    { name = "polars", specifier = ">=1.8" },
+    { name = "pyarrow", specifier = ">=17" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "dagster-dg-cli", specifier = "==1.13.31" },
+    { name = "dagster-webserver", specifier = "==1.13.31" },
+    { name = "pytest", specifier = ">=8.0" },
+    { name = "ruff", specifier = ">=0.7.0" },
+]
+prefect = [{ name = "prefect", specifier = "==3.9.8" }]
 
 [[package]]
 name = "dagster-rest-resources"

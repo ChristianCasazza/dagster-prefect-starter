@@ -1,4 +1,4 @@
-# dagster-builder
+# dagster-prefect-starter
 
 A small, complete data project in plain [Dagster](https://dagster.io) 1.13,
 with [Polars](https://pola.rs) and [DuckDB](https://duckdb.org): checked
@@ -84,9 +84,6 @@ diagnose, each with a customer's message, hints and the answer, and
 `make tickets` lists eight support tickets to diagnose by reading alone. See
 [`practice/README.md`](practice/README.md).
 
-Deployment material (a container stack, systemd units, Helm values) was
-removed for now and is kept at git tag `with-deploy`.
-
 **3. Prefect downstream (optional).** A flow that turns a day of clean
 temperatures into a briefing a person approves. Prefect reads only days
 Dagster has published; a day is published only after its check passed in
@@ -99,12 +96,25 @@ the same run; this holds however the flow is started. See
   the Prefect group); the Prefect handoff by the served flow and the work
   pool; all 21 lab scenarios; `make install` and `make test` in a copy made
   with `git archive` (no `.git`, as from a ZIP download).
-- **Never run:** the GitHub Actions workflow (`.github/workflows/ci.yml`);
-  Python other than 3.13; macOS and Windows outside WSL; Prefect Cloud.
+- **Run on GitHub Actions:** the workflow in `.github/workflows/ci.yml`
+  (lint, load the definitions, tests without and with Prefect).
+- **Never run:** Python other than 3.13; macOS and Windows outside WSL; Prefect Cloud.
 
 ## About this project
 
-TODO (owner): write this section in your own words.
+A starter for using Dagster and Prefect together.
+
+Dagster builds the data: it turns the seed files into tables, checks them,
+and records which days are safe to use. Prefect acts on that data: it takes
+a finished day, asks a person to approve anything unusual, and delivers a
+short briefing. The two meet at one point, a day Dagster has published.
+
+Use it to learn how the two tools fit together, or fork it and replace the
+seed files and assets with your own. The practice folder is for learning to
+diagnose problems in both.
+
+It was built with an AI coding assistant and checked by running it; the
+section above says what was and was not run.
 
 ## Licence
 
