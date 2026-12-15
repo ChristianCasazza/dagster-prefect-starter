@@ -27,7 +27,7 @@ seeds/*.csv
 Layers: `landing` keeps the source as it came, `clean` types and checks it,
 `serving` derives what people query. Outputs go to `data/warehouse/` as
 Parquet (one file per partition), and the published records to
-`data/published/`. Three checks, two jobs, two schedules, two sensors; every
+`data/published/`. Three checks, two jobs, two schedules, three sensors; every
 schedule and sensor ships STOPPED.
 
 ## Quick start

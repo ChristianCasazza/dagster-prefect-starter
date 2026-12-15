@@ -21,7 +21,7 @@ src/starter/
   defs/                           everything here is loaded automatically
     resources.py                  registers storage + io_manager for every asset
     landing/seeds.py              @multi_asset(specs=[...]) built from one AssetSpec template
-    landing/temperatures.py       a daily-partitioned @asset: one day of the seed per run
+    landing/temperatures.py       a daily-partitioned @asset: one day of the seed per run; a retry policy and run config
     clean/countries.py            @asset with a column contract + a blocking key check
     clean/cities.py               @asset + a not-null check
     clean/temperatures.py         daily-partitioned @asset + a partitioned key check
@@ -29,7 +29,7 @@ src/starter/
     serving/capital_cities.sql    the SQL it runs
     serving/cities_by_continent.py  a partitioned asset (one partition per continent)
     serving/temperatures_published.py  the record that a day passed its check (what Prefect reads)
-    automation.py                 a job by tag + schedule, a partitioned job + schedule, a sensor
+    automation.py                 a job by tag + schedule, a partitioned job + schedule, an automation sensor, a run-failure sensor
     handoff.py                    the sensor that hands each published day to Prefect (STOPPED)
 src/starter_prefect/              optional Prefect flows downstream of the data (README.md there)
 tests/test_starter.py             loads the definitions and runs everything into a temp dir
@@ -170,6 +170,43 @@ range; that launches a Dagster backfill, one run per day, run by the daemon
 requires every selected asset to have `backfill_policy=dg.BackfillPolicy.single_run()`
 (one run for the whole range), and then the asset, the IO manager and the
 guard would have to handle several days at once.
+
+**A retry.** `temperatures_landing` has
+`retry_policy=dg.RetryPolicy(max_retries=2, delay=2)`: when reading the file
+raises, Dagster runs that one step again in the same run (the run's events
+show `STEP_UP_FOR_RETRY` ... `Started re-execution (attempt # 2)`). That is a
+*step* retry. A *run* retry (`run_retries` in `dagster.yaml`; the
+`dagster/max_retries` tag changes the count per job or run) makes the daemon
+launch a new run after a whole run failed; it is not set up here. The write
+guard raises `dg.Failure(..., allow_retries=False)`: a refusal will not pass
+on a second try.
+
+**Run config (a setting chosen per run).** `temperatures_landing` takes
+`config: LandingConfig`, a `dg.Config` with one field, `seed_file` (default
+`temperatures.csv`). To land a day from a corrected file the source re-sent,
+for one run only:
+
+```bash
+uv run dg launch --job temperatures_daily --partition 2026-12-03 \
+  --config-json '{"ops": {"temperatures_landing": {"config": {"seed_file": "temperatures_resent.csv"}}}}'
+```
+
+In the UI: the job `temperatures_daily`, tab Launchpad, pick the partition and
+type the same under `ops:` (YAML). A misspelled field is refused before the
+run starts (`Received unexpected config entry "seed_fle" at path
+root:ops:temperatures_landing:config`), but config under the **wrong asset
+name** (`"temperatures"`, which takes no config) was accepted and ignored: the
+run succeeded with the default file. Check the asset name first when "my
+config did nothing".
+
+**An alert when a run fails.** `failed_runs_to_file` in `defs/automation.py`
+is a `@dg.run_failure_sensor` (STOPPED): once started, it appends one line
+per failed run to `data/alerts/failed_runs.log`. That function is where a
+Slack message or an email would go (Dagster also ships
+`make_email_on_run_failure_sensor`). It sees runs launched through the
+webserver or daemon (the UI, schedules, sensors, the container stack); a run
+of `dg launch` or `make backfill` has no code location attached and was
+skipped when tried.
 
 **A resource (an API client, a database).** Add a `dg.ConfigurableResource`
 in `src/starter/resources.py`, register it in `defs/resources.py`, and take it

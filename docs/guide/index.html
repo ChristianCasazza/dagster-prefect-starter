@@ -107,7 +107,7 @@
         <tr><td><code>defs/landing/temperatures.py</code></td><td>One day of a seed CSV per run</td><td><code>@asset</code> with <code>DailyPartitionsDefinition</code></td></tr>
         <tr><td><code>defs/clean/</code></td><td>One module per dataset: contract, asset, check</td><td><code>@asset</code> + <code>@asset_check</code> (daily-partitioned for temperatures)</td></tr>
         <tr><td><code>defs/serving/</code></td><td>A DuckDB SQL table; a partitioned table</td><td><code>@asset</code> with <code>deps</code>; <code>partitions_def</code></td></tr>
-        <tr><td><code>defs/automation.py</code></td><td>Job by tag and its schedule, a partitioned job and its schedule, an automation sensor</td><td>Triggers</td></tr>
+        <tr><td><code>defs/automation.py</code></td><td>Job by tag and its schedule, a partitioned job and its schedule, an automation sensor, a run-failure sensor</td><td>Triggers</td></tr>
         <tr><td><code>defs/resources.py</code></td><td>Registers <code>storage</code> and <code>io_manager</code></td><td>Resources</td></tr>
         <tr><td><code>src/starter/resources.py</code>, <code>io_manager.py</code>, <code>guards.py</code></td><td>Plain Python the assets import</td><td>Not scanned</td></tr>
         <tr><td><code>tests/test_conventions.py</code></td><td>Layer groups, descriptions, key checks, the Parquet <code>io_manager</code></td><td>Tests on the loaded <code>Definitions</code></td></tr>
@@ -453,15 +453,24 @@ make materialize    <span class="c"># loops over every key</span></pre></figure>
 <pre>DAYS = dg.DailyPartitionsDefinition(start_date="2026-12-01", end_date="2026-12-08")
 
 
+class LandingConfig(dg.Config):
+    ...
+    seed_file: str = "temperatures.csv"
+
+
 @dg.asset(
     group_name="landing",
     kinds={"csv", "polars"},
     partitions_def=DAYS,
     description="One day of seeds/temperatures.csv as written.",
     metadata={"source": "seeds/temperatures.csv"},
+    ...
+    retry_policy=dg.RetryPolicy(max_retries=2, delay=2),
 )
-def temperatures_landing(context: dg.AssetExecutionContext, storage: LocalStorage) -&gt; pl.DataFrame:
-    day = storage.read_seed("temperatures.csv").filter(pl.col("date") == context.partition_key)
+def temperatures_landing(
+    context: dg.AssetExecutionContext, config: LandingConfig, storage: LocalStorage
+) -&gt; pl.DataFrame:
+    day = storage.read_seed(config.seed_file).filter(pl.col("date") == context.partition_key)
     guard_row_count(context, day)  <span class="c"># compares with this day's previous run</span>
     return day</pre></figure>
       <figure class="code" data-source="src/starter/defs/clean/temperatures.py"><figcaption><span>defs/clean/temperatures.py</span></figcaption>
@@ -486,7 +495,7 @@ def temperatures(
     description="(date, city) is a unique key.",
 )
 def temperatures_date_city_is_a_key(temperatures: pl.DataFrame) -&gt; dg.AssetCheckResult:</pre>
-        <ol class="notes"><li>Both assets use the same <code>DAYS</code> (the clean module imports the constant), so partition <code>2026-12-03</code> of <code>temperatures</code> reads partition <code>2026-12-03</code> of the landing table: Dagster's default mapping between equal partitions definitions.</li><li>The IO manager writes <code>temperatures/2026-12-03.parquet</code>, and the write guard compares a day with that day's previous run, not with another day.</li></ol>
+        <ol class="notes"><li>Both assets use the same <code>DAYS</code> (the clean module imports the constant), so partition <code>2026-12-03</code> of <code>temperatures</code> reads partition <code>2026-12-03</code> of the landing table: Dagster's default mapping between equal partitions definitions.</li><li>The IO manager writes <code>temperatures/2026-12-03.parquet</code>, and the write guard compares a day with that day's previous run, not with another day.</li><li><b>Step retry.</b> <code>retry_policy</code> runs a failed step again inside the same run (here up to twice, 2 s apart), for a read that can fail for a moment. A <em>run</em> retry (<code>run_retries</code> in <code>dagster.yaml</code>) is different: the daemon launches a new run after the whole run failed. The write guard raises <code>dg.Failure(..., allow_retries=False)</code>, so a refusal is not retried.</li><li><b>Run config.</b> <code>LandingConfig</code> is a <code>dg.Config</code>: a value chosen when the run is launched. The default lands the usual seed; one run can land a corrected file instead: <code>uv run dg launch --job temperatures_daily --partition 2026-12-03 --config-json '{"ops": {"temperatures_landing": {"config": {"seed_file": "temperatures_resent.csv"}}}}'</code>, or in the UI from the job's Launchpad tab, with the same YAML under <code>ops:</code>.</li></ol>
       </figure>
       <h3>Backfills</h3>
       <p>A backfill materializes many partitions, here one run per day. The job and schedule for these assets are in chapters 8 and 9.</p>
@@ -541,7 +550,7 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
     partition = context.partition_key if context.has_partition_key else None
     name = key.to_user_string() + (f" [{partition}]" if partition else "")
     if frame.is_empty():
-        raise dg.Failure(f"{name}: refusing to write 0 rows")
+        raise dg.Failure(f"{name}: refusing to write 0 rows", allow_retries=False)
     last = context.instance.fetch_materializations(
         dg.AssetRecordsFilter(asset_key=key, asset_partitions=[partition] if partition else None),
         limit=1,
@@ -560,7 +569,8 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
     elif frame.height &lt; previous.value * (1 - max_shrink):
         raise dg.Failure(
             f"{name}: {frame.height} rows, down from {previous.value}; "
-            f"more than {max_shrink:.0%} smaller than the last run"
+            f"more than {max_shrink:.0%} smaller than the last run",
+            allow_retries=False,  <span class="c"># the same data again gives the same answer: no retry</span>
         )</pre>
         <ol class="notes"><li>The previous row count comes from the instance: the IO manager recorded it as metadata on the last materialization. For a partitioned asset the filter asks for the same partition, so a small day is not compared with a large one.</li><li><b>The guard is only as good as the instance's history.</b> Without <code>DAGSTER_HOME</code>, each CLI command runs on a temporary instance that starts empty, so a shrink goes through with the WARNING above. With a persistent instance, a first run has no history either; that is expected and logged at INFO. Dagster's <code>is_ephemeral</code> is True only for in-memory instances such as <code>DagsterInstance.ephemeral()</code>, not for the CLI's temporary folder, hence the <code>DAGSTER_HOME</code> test. <code>make install</code> writes an absolute <code>DAGSTER_HOME</code> into <code>.env</code>, which Dagster's CLI reads from the current directory.</li><li><code>tests/test_starter.py</code> cuts <code>countries.csv</code> from 14 rows to 2 between two runs: the landing step fails with "countries_landing: 2 rows, down from 14" and the landing file keeps its 14 rows. Another test checks that a day is compared with the same day.</li></ol>
       </figure>
@@ -671,7 +681,7 @@ def continents_weekly(context: dg.ScheduleEvaluationContext):
       <p class="lede">A sensor reacts to events (a finished run, a new file) with run requests. Declarative automation puts a condition on each asset, and an automation sensor evaluates the conditions.</p>
       <div class="split">
         <div class="card"><h3>In Dagster</h3><p><code>@dg.sensor</code> and <code>@dg.run_status_sensor</code> react to events. <code>AutomationCondition.eager()</code>, <code>.missing()</code> and <code>.on_cron(cron)</code> are conditions on an asset; an <code>AutomationConditionSensorDefinition</code> evaluates them for its target.</p></div>
-        <div class="card"><h3>In the starter</h3><p><code>capital_cities</code> declares <code>eager()</code>: run whenever <code>countries</code> or <code>cities</code> updates, unless the same run already rebuilt it. <code>serving_automation_sensor</code> targets the serving group and ships STOPPED.</p></div>
+        <div class="card"><h3>In the starter</h3><p><code>capital_cities</code> declares <code>eager()</code>: run whenever <code>countries</code> or <code>cities</code> updates, unless the same run already rebuilt it. <code>serving_automation_sensor</code> targets the serving group and ships STOPPED. <code>failed_runs_to_file</code>, a <code>@dg.run_failure_sensor</code> (STOPPED), appends one line per failed run to <code>data/alerts/failed_runs.log</code>, where a real one would post to Slack or send an email. It sees runs launched through the webserver or the daemon (UI, schedules, sensors, the container stack), not runs of <code>dg launch</code> or <code>make backfill</code>, which carry no code location.</p></div>
       </div>
       <figure class="code" data-source="src/starter/defs/automation.py"><figcaption><span>defs/automation.py</span></figcaption>
 <pre>serving_automation_sensor = dg.AutomationConditionSensorDefinition(

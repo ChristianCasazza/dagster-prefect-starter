@@ -60,15 +60,17 @@ flow daily-temperature-briefing(day)
 | Checks (3) | `countries_iso3_is_a_key` (blocking), `cities_keys_not_null`, `temperatures_date_city_is_a_key` (blocking, per day) |
 | Jobs | `daily_refresh` (every asset tagged `cadence=daily`), `temperatures_daily` (one day per run: landing, clean, the key check, then published) |
 | Schedules | `daily_refresh_schedule` 06:00 UTC, `temperatures_daily_schedule` 07:00 UTC. Both ship STOPPED |
-| Sensors | `serving_automation_sensor` (evaluates `AutomationCondition.eager()` on serving), `temperatures_to_prefect` (the handoff). Both ship STOPPED |
+| Sensors | `serving_automation_sensor` (evaluates `AutomationCondition.eager()` on serving), `temperatures_to_prefect` (the handoff), `failed_runs_to_file` (a `run_failure_sensor`: one line per failed run in `data/alerts/failed_runs.log`). All ship STOPPED |
 | Partitions | `temperatures*`: daily, 2026-12-01 to 2026-12-07. `cities_by_continent`: six static keys |
-| Prefect | flow `daily-temperature-briefing`, deployment `served` (or the work-pool one in `prefect.yaml`), no schedule: the event starts it |
+| Retry, run config | `temperatures_landing` only: `RetryPolicy(max_retries=2, delay=2)` (a step retry) and `LandingConfig.seed_file` (a `dg.Config`, default `temperatures.csv`) |
+| Prefect | flow `daily-temperature-briefing`, deployment `served` (or the work-pool one in `prefect.yaml`), no schedule: the event starts it. `on_failure` hook writes `data/actions/failed_runs.log`; no flow timeout (it would count the approval pause) |
 
 Outputs: `data/warehouse/<asset>.parquet`, or
 `data/warehouse/<asset>/<partition>.parquet`. Published records:
 `data/published/temperatures/<day>.json`. Run history:
 `data/dagster_home/`. Prefect state: `data/prefect_home/`. Prefect outputs:
-`data/actions/`. All of `data/` is gitignored and safe to delete with
+`data/actions/`. Failed-run lines: `data/alerts/failed_runs.log` (Dagster sensor),
+`data/actions/failed_runs.log` (Prefect hook). All of `data/` is gitignored and safe to delete with
 `make clean-data`.
 
 ## 3. Map of the repository
@@ -81,10 +83,10 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | `src/starter/io_manager.py` | `ParquetIOManager`, written out in full |
 | `src/starter/guards.py` | `guard_row_count`, the write guard |
 | `src/starter/defs/resources.py` | Registers `storage` and `io_manager` |
-| `src/starter/defs/landing/` | `seeds.py` (multi-asset), `temperatures.py` (daily partitions, defines `DAYS`) |
+| `src/starter/defs/landing/` | `seeds.py` (multi-asset), `temperatures.py` (daily partitions, defines `DAYS`; the retry policy and the run config) |
 | `src/starter/defs/clean/` | One file per dataset: the asset and its key check |
 | `src/starter/defs/serving/` | `capital_cities.py` + `.sql`, `cities_by_continent.py`, `temperatures_published.py` |
-| `src/starter/defs/automation.py` | Jobs, schedules, the automation sensor |
+| `src/starter/defs/automation.py` | Jobs, schedules, the automation sensor, the run-failure sensor |
 | `src/starter/defs/handoff.py` | The sensor that hands published days to Prefect |
 | `src/starter/README.md` | Repository tree, how it is organised, add a dataset, recipes |
 | `src/starter_prefect/` | `briefing.py` (the flow), `serve.py` (serve it with its event trigger), `README.md` (the handoff in detail) |
@@ -92,14 +94,14 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | `seeds/` | The three input CSVs |
 | `tests/` | See section 7 |
 | `scripts/run_summary.py` | Prints what a run did; `dg launch` itself prints nothing |
-| `deploy/` | Container stack (`compose.yaml`, `Dockerfile`, `dagster.yaml`, `workspace.yaml`), `compose.prefect.yaml`, health checks `check.py` and `check_prefect.py`, `sensor.py` (start/stop a sensor over the API) |
+| `deploy/` | Container stack (`compose.yaml`, `Dockerfile`, `dagster.yaml`, `workspace.yaml`), `compose.prefect.yaml`, health checks `check.py` and `check_prefect.py`, `sensor.py` (start/stop a sensor over the API; stop looks up the sensor's state id first) |
 | `deploy/systemd/`, `deploy/kubernetes/` | Unit templates; Helm values |
 | `practice/` | The break-it lab: `lab.py`, `scenarios.py` (21 scenarios) |
 | `docs/guide/` | The concept guide, a static page; excerpts marked `data-source="<file>"` are tested against that file |
 | `.github/workflows/ci.yml` | Lint, check-defs, tests without and with Prefect; on pull requests and by hand only. Never run |
 | `.agents/skills/asset-builder/` | Step-by-step for adding a dataset, check, partition, schedule or resource |
 
-About 990 lines of Python and SQL under `src/`. Keep it small: this is a
+About 1,060 lines of Python and SQL under `src/`. Keep it small: this is a
 starter people read end to end.
 
 ## 4. First five minutes
@@ -107,7 +109,7 @@ starter people read end to end.
 ```bash
 make install      # deps, a local Dagster instance, .env with an absolute DAGSTER_HOME
 make check-defs   # "All definitions loaded successfully."
-make test         # 94 passed with the prefect group; without it the Prefect tests skip
+make test         # 97 passed with the prefect group; without it the Prefect tests skip
 make data         # build every table (14 runs, about 2 minutes); a summary per run
 make runs         # recent runs and their status
 ```
@@ -160,11 +162,11 @@ The `asset-builder` skill has the step-by-step for the Dagster rows.
 
 | File | What it protects |
 |---|---|
-| `test_starter.py` | Definitions load; jobs run end to end; partitions; the write guard |
+| `test_starter.py` | Definitions load; jobs run end to end; partitions; the write guard (and that its refusals are not retried); a transient read is retried; run config default and override; the run-failure sensor, through `build_run_status_sensor_context` |
 | `test_conventions.py` | Every asset is in `landing`, `clean` or `serving`; has a description; clean tables have a key check; `io_manager` is the Parquet one |
 | `test_handoff.py` | The sensor: what is handed off, skipped, or retried |
 | `test_published.py` | A day is published only after its check passed in the same run; `read_published` refuses a missing record or a changed file |
-| `test_prefect_briefing.py` | The flow. Skipped when Prefect is not installed |
+| `test_prefect_briefing.py` | The flow, and its `on_failure` hook (a Failed run writes a line, a Cancelled one does not). Skipped when Prefect is not installed |
 | `test_deploy_check.py`, `test_deploy_check_prefect.py` | The health checks' logic, with canned answers |
 | `test_practice_lab.py` | Every lab scenario's edit still applies to the current tree; without `.git` the lab copies the same files |
 | `test_guide_excerpts.py` | Every guide excerpt marked `data-source` still appears in its file (`...` lines mark omissions) |
@@ -251,6 +253,10 @@ Dagster and Prefect accept most of these silently. Know them before you debug.
 | The flow ran but the dashboard shows nothing | `PREFECT_API_URL` was unset, so the run went to a temporary server |
 | `prefect server start` asks a question | The active profile names no server. The Makefile writes `data/prefect_home/profiles.toml` to prevent it |
 | A secret in `.env` arrives changed | make reads `.env` with its own rules (`$`, `#`, quotes). The Makefile no longer passes `.env` on: Dagster reads it itself, Prefect targets load it via `dotenv run`. make itself reads only DATA_ROOT, DAGSTER_HOME, DEV_HOST, DEV_PORT, LOCAL_PREFECT_PORT: keep those plain |
+| Run config "did nothing" | It was under the wrong asset name. An asset with no config accepts any config and ignores it; a misspelled field on the right asset is refused (`Received unexpected config entry`) |
+| The run-failure sensor misses a failed run | Runs of `dg launch` / `make backfill` carry no code location, and a run status sensor only reacts to runs of its own location (launched by the UI, a schedule, a sensor, the container stack) |
+| `make handoff-off` failed with HTTP 400 | Fixed: in 1.13.31 `stopSensor` takes the sensor state's id, not a selector. `deploy/sensor.py` looks the id up first |
+| A Prefect flow timeout fires during an approval | `timeout_seconds` on a flow keeps counting while the run is Paused. Put timeouts on tasks |
 | `eager()` and a schedule on one asset | Not a double run: `eager()` ignores input updates from a run that also rebuilt the asset. It does run after a run that updates an input alone |
 | A UI will not open from Windows under WSL | It must listen on `0.0.0.0`. `make dev` and `make prefect-server` do this automatically under WSL |
 

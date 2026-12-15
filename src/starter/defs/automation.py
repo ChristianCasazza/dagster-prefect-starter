@@ -1,13 +1,18 @@
 """When things run: a job selected by tag, a partitioned job, their schedules,
-and one automation sensor.
+an automation sensor, and a sensor that records every failed run.
 
 Every unpartitioned asset that should refresh daily carries the tag
 ``cadence=daily`` on its spec; ``daily_refresh`` selects by that tag, so a new
-daily asset joins it without editing this file. Schedules and the sensor ship
+daily asset joins it without editing this file. Schedules and sensors ship
 STOPPED: start them in the UI (``make dev``) once a manual run looks right.
 """
 
+from datetime import UTC, datetime
+from pathlib import Path
+
 import dagster as dg
+
+from starter.resources import LocalStorage
 
 daily_job = dg.define_asset_job(
     "daily_refresh",
@@ -49,3 +54,23 @@ serving_automation_sensor = dg.AutomationConditionSensorDefinition(
     default_status=dg.DefaultSensorStatus.STOPPED,
     description="Evaluates the automation conditions of the serving assets.",
 )
+
+
+@dg.run_failure_sensor(
+    name="failed_runs_to_file",
+    default_status=dg.DefaultSensorStatus.STOPPED,
+    description="Writes one line per failed run to <data root>/alerts/failed_runs.log.",
+)
+def failed_runs_to_file(context: dg.RunFailureSensorContext, storage: LocalStorage):
+    """Called once for each failed run of this code location, from the moment
+    the sensor is started. This is where a real alert goes: a Slack message or
+    an email (dagster ships make_email_on_run_failure_sensor). Here it appends
+    one line to a file, so the project stays offline."""
+    run = context.dagster_run
+    partition = run.tags.get("dagster/partition", "-")
+    when = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    line = f"{when} {run.job_name} [{partition}] run {run.run_id}: {context.failure_event.message}"
+    path = Path(storage.data_dir) / "alerts" / "failed_runs.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as log:
+        log.write(line + "\n")

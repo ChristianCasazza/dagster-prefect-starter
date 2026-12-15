@@ -10,6 +10,9 @@ none, the guard only refuses an empty result. On a first run that is
 expected, so it says so at INFO. On a temporary instance (``DAGSTER_HOME``
 not set, so the CLI made one that is deleted on exit; or an ephemeral test
 instance) there will never be history, so it logs a WARNING.
+
+Its refusals set allow_retries=False: an asset's retry policy is for
+failures that may pass on a second try, and these will not.
 """
 
 import os
@@ -29,7 +32,7 @@ def guard_row_count(
     partition = context.partition_key if context.has_partition_key else None
     name = key.to_user_string() + (f" [{partition}]" if partition else "")
     if frame.is_empty():
-        raise dg.Failure(f"{name}: refusing to write 0 rows")
+        raise dg.Failure(f"{name}: refusing to write 0 rows", allow_retries=False)
     last = context.instance.fetch_materializations(
         dg.AssetRecordsFilter(asset_key=key, asset_partitions=[partition] if partition else None),
         limit=1,
@@ -48,5 +51,6 @@ def guard_row_count(
     elif frame.height < previous.value * (1 - max_shrink):
         raise dg.Failure(
             f"{name}: {frame.height} rows, down from {previous.value}; "
-            f"more than {max_shrink:.0%} smaller than the last run"
+            f"more than {max_shrink:.0%} smaller than the last run",
+            allow_retries=False,  # the same data again gives the same answer: no retry
         )

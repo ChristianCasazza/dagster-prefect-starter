@@ -84,9 +84,14 @@ def test_first_delivery_fails_then_the_retry_succeeds(roots):
 
 
 def test_unpublished_day_fails_clearly(roots):
+    _, actions = roots
     state = temperature_briefing("2026-12-04", return_state=True)
     assert state.is_failed()
     assert "temperatures 2026-12-04 is not published" in state.message
+    # the on_failure hook wrote one line for this run
+    lines = (actions / "failed_runs.log").read_text().splitlines()
+    mine = [line for line in lines if "day=2026-12-04 Failed:" in line]
+    assert len(mine) == 1 and "is not published" in mine[0]
 
 
 def test_day_changed_after_publishing_is_refused(roots):
@@ -138,3 +143,5 @@ def test_flagged_day_pauses_until_a_person_answers(roots, approve):
     else:
         assert state.is_cancelled()
         assert "rejected: checked by hand" in state.message
+        log = actions / "failed_runs.log"  # Cancelled is not Failed: on_failure is not called
+        assert "day=2026-12-01" not in (log.read_text() if log.exists() else "")

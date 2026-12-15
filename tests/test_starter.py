@@ -12,9 +12,10 @@ import dagster as dg
 import polars as pl
 import pytest
 
+from starter.defs.automation import failed_runs_to_file
 from starter.defs.clean.countries import countries
 from starter.defs.landing.seeds import seed_landing
-from starter.defs.landing.temperatures import temperatures_landing
+from starter.defs.landing.temperatures import LandingConfig, temperatures_landing
 from starter.io_manager import ParquetIOManager
 from starter.resources import LocalStorage
 
@@ -59,8 +60,8 @@ def test_definitions_load(defs):
     }
     for name in ("daily_refresh_schedule", "temperatures_daily_schedule"):
         assert defs.resolve_schedule_def(name).default_status == dg.DefaultScheduleStatus.STOPPED
-    sensor = defs.resolve_sensor_def("serving_automation_sensor")
-    assert sensor.default_status == dg.DefaultSensorStatus.STOPPED
+    for name in ("serving_automation_sensor", "failed_runs_to_file"):
+        assert defs.resolve_sensor_def(name).default_status == dg.DefaultSensorStatus.STOPPED
 
 
 def test_specs_built_from_one_template(defs):
@@ -152,6 +153,7 @@ def test_guard_compares_a_partition_with_itself(tmp_path):
     assert not result.success
     failure = result.failure_data_for_node("temperatures_landing")
     assert "temperatures_landing [2026-12-01]: 1 rows, down from 4" in failure.error.message
+    assert retries(result) == 0  # a refusal is not retried, despite the retry policy
 
 
 def test_guard_first_run_is_info_temporary_instance_is_warning(tmp_path):
@@ -205,3 +207,86 @@ def test_write_guard_refuses_a_large_shrink(tmp_path):
     failure = result.failure_data_for_node("seed_landing")
     assert "countries_landing: 2 rows, down from 14" in failure.error.message
     assert pl.read_parquet(storage.table_path("countries_landing")).height == 14  # kept
+
+
+def landing_job(storage: LocalStorage) -> dg.JobDefinition:
+    """temperatures_landing alone, with the given storage."""
+    return dg.Definitions(
+        assets=[temperatures_landing],
+        jobs=[dg.define_asset_job("landing", selection=[temperatures_landing])],
+        resources={"storage": storage, "io_manager": ParquetIOManager(storage=storage)},
+    ).resolve_job_def("landing")
+
+
+def retries(result) -> int:
+    return sum(e.event_type_value == "STEP_UP_FOR_RETRY" for e in result.all_events)
+
+
+class FlakyStorage(LocalStorage):
+    """Its first read fails, as a file share or an API sometimes does."""
+
+    def read_seed(self, filename: str) -> pl.DataFrame:
+        READS.append(filename)
+        if len(READS) == 1:
+            raise OSError("simulated: the file share did not answer")
+        return super().read_seed(filename)
+
+
+READS: list[str] = []
+
+
+def test_a_transient_read_failure_is_retried(tmp_path):
+    """The retry policy runs the step again in the same run; the second read works."""
+    storage = FlakyStorage(data_dir=str(tmp_path / "data"), seeds_dir=str(SEEDS))
+    result = landing_job(storage).execute_in_process(
+        partition_key="2026-12-01", instance=dg.DagsterInstance.ephemeral()
+    )
+    assert result.success
+    assert len(READS) == 2 and retries(result) == 1
+    assert pl.read_parquet(storage.table_path("temperatures_landing", "2026-12-01")).height == 4
+
+
+def test_run_config_picks_the_file_for_one_run(tmp_path):
+    """Default config lands the usual seed; a run can name another file."""
+    seeds = tmp_path / "seeds"
+    shutil.copytree(SEEDS, seeds)
+    text = (seeds / "temperatures.csv").read_text()
+    (seeds / "temperatures_resent.csv").write_text(text + "2026-12-01,Oslo,-4.0,1.0\n")
+    storage = LocalStorage(data_dir=str(tmp_path / "data"), seeds_dir=str(seeds))
+    job, instance = landing_job(storage), dg.DagsterInstance.ephemeral()
+    output = storage.table_path("temperatures_landing", "2026-12-01")
+
+    assert job.execute_in_process(partition_key="2026-12-01", instance=instance).success
+    assert pl.read_parquet(output).height == 4
+    config = dg.RunConfig(
+        {"temperatures_landing": LandingConfig(seed_file="temperatures_resent.csv")}
+    )
+    assert job.execute_in_process(
+        partition_key="2026-12-01", instance=instance, run_config=config
+    ).success
+    assert pl.read_parquet(output).height == 5
+
+
+def test_failed_run_sensor_writes_one_line(defs, tmp_path):
+    """A failed run, handed to the sensor with Dagster's test helper."""
+    instance = dg.DagsterInstance.ephemeral()
+    published = defs.resolve_implicit_global_asset_job_def()
+    result = published.execute_in_process(  # refuses: no key check ran in this run
+        asset_selection=[dg.AssetKey("temperatures_published")],
+        partition_key="2026-12-03",
+        instance=instance,
+        raise_on_error=False,
+    )
+    assert not result.success
+    storage = LocalStorage(data_dir=str(tmp_path), seeds_dir=str(SEEDS))
+    context = dg.build_run_status_sensor_context(
+        sensor_name="failed_runs_to_file",
+        dagster_event=result.get_run_failure_event(),
+        dagster_instance=instance,
+        dagster_run=result.dagster_run,
+        resources={"storage": storage},
+    ).for_run_failure()
+    failed_runs_to_file(context)
+    lines = (tmp_path / "alerts" / "failed_runs.log").read_text().splitlines()
+    assert len(lines) == 1
+    assert f"[2026-12-03] run {result.run_id}: Execution of run" in lines[0]

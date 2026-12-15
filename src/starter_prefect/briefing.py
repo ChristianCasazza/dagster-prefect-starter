@@ -12,7 +12,7 @@ runs. Prefect records every flow and task run, with its state, in its API.
 
 import io
 import shutil
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import polars as pl
@@ -31,6 +31,10 @@ from starter.shared import actions_root, data_root, read_published
 FROST_C = 0.0
 HEAT_C = 30.0
 APPROVAL_TIMEOUT_S = 3600  # an unanswered pause fails the run after this
+# No timeout_seconds on the flow: Prefect's flow timeout keeps counting while
+# the run is paused (checked on 3.9.8: a 4 s flow timeout ended a paused run
+# TimedOut). It would have to exceed this hour, and a shorter one would cut
+# approvals short. A step that can hang gets @task(timeout_seconds=...).
 
 
 class Approval(RunInput):
@@ -99,7 +103,21 @@ def deliver(briefing: Path, fail_first_attempt: bool = False) -> Path:
     return Path(shutil.copy(briefing, outbox / briefing.name))
 
 
-@flow(name="daily-temperature-briefing", log_prints=True)
+def record_failure(flow, flow_run, state) -> None:
+    """A state hook: Prefect calls it in the flow's process when the run ends
+    Failed (an exception, or a pause nobody answered). This is where a Slack
+    message or a page would go; here it appends one line to
+    <actions root>/failed_runs.log. A Cancelled run (a rejected approval) does
+    not call it: on_cancellation and on_crashed are separate hooks."""
+    when = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    day = flow_run.parameters.get("day")
+    path = actions_root() / "failed_runs.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as log:
+        log.write(f"{when} {flow_run.name} day={day} {state.name}: {state.message}\n")
+
+
+@flow(name="daily-temperature-briefing", log_prints=True, on_failure=[record_failure])
 def temperature_briefing(
     day: date, require_approval: bool = True, fail_first_delivery: bool = False
 ) -> Path | State:

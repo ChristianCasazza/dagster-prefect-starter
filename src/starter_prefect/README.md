@@ -56,6 +56,18 @@ the flow is started (by the event, by hand, or by a Prefect schedule).
   switches it to creating a run of that deployment directly (simpler; Dagster
   then knows who listens). Chapter 15 of `docs/guide/index.html` explains the
   choices.
+- **When a run fails**: the flow has `on_failure=[record_failure]`, a *state
+  hook* that Prefect calls in the flow's process when the run ends Failed (an
+  exception such as `NotPublished`, or a pause nobody answered). It appends
+  one line to `data/actions/failed_runs.log`; a real one would post to Slack
+  or page someone. A Cancelled run (a rejected approval) does not call it;
+  Prefect has `on_cancellation` and `on_crashed` for those states.
+- **No flow timeout, on purpose**: Prefect's flow `timeout_seconds` keeps
+  counting while the run is paused for approval. Tried on 3.9.8: a flow with
+  `timeout_seconds=4` that paused ended `TimedOut` after 4 s (`Flow run
+  exceeded timeout of 4.0 second(s)`). A flow timeout here would have to
+  exceed the hour the approval may take, and a shorter one would silently
+  cut approvals short. A step that can hang gets `@task(timeout_seconds=...)`.
 - **Install**: `uv sync --group prefect` (Prefect 3.9.8, in the same
   environment as Dagster 1.13.31; the `prefect-*` targets do it). Without the
   group, everything else works and the Prefect tests are skipped.
