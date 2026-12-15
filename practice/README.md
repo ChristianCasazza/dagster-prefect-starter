@@ -95,7 +95,7 @@ that looks important, and the files they attached. Nothing to run: read,
 decide, and write the reply. `make tickets` lists them.
 
 Each folder has `ticket.md` (the message), the attachments (logs, config,
-command output), `reply.md` (empty: write your reply there) and
+command output), `reply.md` (a heading only: write your reply there) and
 `answer.md` (the diagnosis, the evidence line that proves it, the fix, and
 what to ask the customer when the evidence is not enough). Read
 `answer.md` only after writing `reply.md`. One ticket has no answer in its

@@ -192,7 +192,6 @@ deploy-logs: deploy-env
 deploy-psql: deploy-env
 	$(DC) exec postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
-# Submitted through the instance: queued, then launched by the daemon.
 # Verify the deployment: locations, daemons, runs and ticks (deploy/check.py).
 # Against make dev: make deploy-check CHECK_URL=http://127.0.0.1:3000
 CHECK_URL ?= http://127.0.0.1:$(DEPLOY_UI_PORT)
@@ -200,6 +199,7 @@ CHECK_HOURS ?= 24
 deploy-check:
 	uv run python deploy/check.py --url $(CHECK_URL) --hours $(CHECK_HOURS) $(CHECK_ARGS)
 
+# Submitted through the instance: queued, then launched by the daemon.
 deploy-run-daily: deploy-env
 	$(DAGSTER_IN_STACK) job launch -w /opt/dagster/dagster_home/workspace.yaml -j daily_refresh
 
