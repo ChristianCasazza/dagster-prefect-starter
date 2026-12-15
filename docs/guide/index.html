@@ -116,7 +116,7 @@
         <tr><td><code>tests/test_conventions.py</code></td><td>Layer groups, descriptions, key checks, the Parquet <code>io_manager</code></td><td>Tests on the loaded <code>Definitions</code></td></tr>
       </tbody>
     </table></div>
-    <p class="verdict">Read the chapters in order the first time; each leans on the one before. Every excerpt is from this repository unless it is marked as an illustration.</p>
+    <p class="verdict">Read the chapters in order the first time; each leans on the one before. An excerpt captioned with a file name is copied from that file; a line of <code>...</code> marks lines left out, and <code>tests/test_guide_excerpts.py</code> fails when an excerpt no longer matches its file. Blocks marked as an illustration, or as shortened, are not copies.</p>
   </div>
 </section>
 
@@ -145,13 +145,15 @@
       </table></div>
       <h3>Building specs from a template</h3>
       <p><code>replace_attributes(...)</code> overwrites the fields you pass. <code>merge_attributes(...)</code> adds to <code>deps</code>, <code>metadata</code>, <code>owners</code>, <code>tags</code> and <code>kinds</code>. <code>dg.map_asset_specs(func, items)</code> applies a function to every spec of a list of specs or asset definitions. The landing specs use all three:</p>
-      <figure class="code"><figcaption><span>defs/landing/seeds.py</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/landing/seeds.py"><figcaption><span>defs/landing/seeds.py</span></figcaption>
 <pre>def _landing_specs() -&gt; list[dg.AssetSpec]:
     template = dg.AssetSpec(
         "landing_template",
         group_name="landing",
         kinds={"csv", "polars"},
         tags={"cadence": "daily"},
+        <span class="c"># Without an IO manager key a spec-based multi_asset output carries</span>
+        <span class="c"># no value (Dagster type Nothing): only MaterializeResult is allowed.</span>
     ).with_io_manager_key("io_manager")
     specs = [
         template.replace_attributes(key=key, description=description)
@@ -172,7 +174,7 @@
         </ol>
       </figure>
       <h3>Column metadata on the spec</h3>
-      <figure class="code"><figcaption><span>defs/clean/countries.py</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/clean/countries.py"><figcaption><span>defs/clean/countries.py</span></figcaption>
 <pre>COLUMNS = {
     "iso3": (pl.Utf8, "ISO 3166-1 alpha-3 country code."),
     "country_name": (pl.Utf8, "Common English country name."),
@@ -217,14 +219,14 @@
         <div class="card"><h3><code>@dg.multi_asset(specs=[...])</code></h3><p>You pass the specs; one function yields an <code>Output</code> (or a <code>MaterializeResult</code>) per key. <code>can_subset=True</code> lets a run select some of them. <code>defs/landing/seeds.py</code>.</p></div>
       </div>
       <div class="card"><h3>A bare <code>AssetSpec</code> in <code>Definitions</code></h3><p>An external asset: it appears in the graph and lineage but Dagster cannot materialize it. Use it for a table another system writes, so your assets can depend on it by key.</p></div>
-      <figure class="code"><figcaption><span>defs/clean/countries.py: inputs by parameter name</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/clean/countries.py"><figcaption><span>defs/clean/countries.py: inputs by parameter name</span></figcaption>
 <pre>def countries(context: dg.AssetExecutionContext, countries_landing: pl.DataFrame) -&gt; pl.DataFrame:
     frame = countries_landing.select(
         pl.col(name).str.strip_chars().cast(dtype) for name, (dtype, _) in COLUMNS.items()
     ).with_columns(pl.col("iso3").str.to_uppercase())
     guard_row_count(context, frame)
     return frame</pre></figure>
-      <figure class="code"><figcaption><span>defs/landing/seeds.py: one step, two assets</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/landing/seeds.py"><figcaption><span>defs/landing/seeds.py: one step, two assets</span></figcaption>
 <pre>@dg.multi_asset(specs=_landing_specs(), can_subset=True)
 def seed_landing(context: dg.AssetExecutionContext, storage: LocalStorage):
     <span class="c"># can_subset=True: a run may select one landing table; produce only those.</span>
@@ -234,7 +236,7 @@ def seed_landing(context: dg.AssetExecutionContext, storage: LocalStorage):
         guard_row_count(context, frame, key=key)  <span class="c"># several keys here, so name the one</span>
         yield dg.Output(frame, output_name=name)</pre>
         <ol class="notes"><li>Each table passes the write guard (chapter 7) before it is yielded, so a seed that shrank keeps the old landing file.</li></ol></figure>
-      <figure class="code"><figcaption><span>defs/serving/capital_cities.py: deps, and the asset does its own reading</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/serving/capital_cities.py"><figcaption><span>defs/serving/capital_cities.py: deps, and the asset does its own reading</span></figcaption>
 <pre>@dg.asset(
     group_name="serving",
     kinds={"duckdb", "sql", "parquet"},
@@ -281,14 +283,14 @@ defs.resolve_asset_graph().get(dg.AssetKey("crm_accounts")).is_materializable  <
         <div class="card"><h3>The configuration</h3><p>The root <code>pyproject.toml</code> is a <code>dg</code> project. <code>dg dev</code>, <code>dg launch</code> and <code>dg check defs</code> read it to find the module.</p></div>
         <div class="card"><h3>The module</h3><p><code>load_from_defs_folder</code> imports every module under <code>defs/</code> and collects the assets, checks, jobs, schedules and sensors at module scope, plus the <code>Definitions</code> returned by any <code>@dg.definitions</code> function there.</p></div>
       </div>
-      <figure class="code"><figcaption><span>pyproject.toml</span></figcaption>
+      <figure class="code" data-source="pyproject.toml"><figcaption><span>pyproject.toml</span></figcaption>
 <pre>[tool.dg]
 directory_type = "project"
 
 [tool.dg.project]
 root_module = "starter"
 code_location_target_module = "starter.definitions"</pre></figure>
-      <figure class="code"><figcaption><span>src/starter/definitions.py</span></figcaption>
+      <figure class="code" data-source="src/starter/definitions.py"><figcaption><span>src/starter/definitions.py</span></figcaption>
 <pre>@dg.definitions
 def defs() -&gt; dg.Definitions:
     return dg.load_from_defs_folder(path_within_project=Path(__file__).parent)</pre>
@@ -322,30 +324,31 @@ def defs() -&gt; dg.Definitions:
         <div class="card"><h3>In Dagster</h3><p>Subclass <code>ConfigurableResource</code>; its fields are typed config. Register an instance under a key. A step takes a parameter named after the key with the resource's type (or declares <code>required_resource_keys</code> and reads <code>context.resources.key</code>).</p></div>
         <div class="card"><h3>In the starter</h3><p><code>LocalStorage</code> knows the seeds directory and where each asset's Parquet file goes. The IO manager, the landing step and the DuckDB step all use it, so no asset builds a path itself.</p></div>
       </div>
-      <figure class="code"><figcaption><span>src/starter/resources.py</span></figcaption>
+      <figure class="code" data-source="src/starter/resources.py"><figcaption><span>src/starter/resources.py</span></figcaption>
 <pre>class LocalStorage(dg.ConfigurableResource):
     data_dir: str
+    """Root of every Parquet file the assets write (``$DATA_ROOT``)."""
     seeds_dir: str
+    """Directory of the CSV files checked into the repository."""
 
     def read_seed(self, filename: str) -&gt; pl.DataFrame:
+        """A seed CSV with every column as text, exactly as written."""
         return pl.read_csv(Path(self.seeds_dir) / filename, infer_schema=False)
 
     def table_path(self, asset: str, partition: str | None = None) -&gt; Path:
-        base = Path(self.data_dir) / "warehouse"
-        if partition is None:
-            return base / f"{asset}.parquet"
-        return base / asset / f"{partition}.parquet"</pre></figure>
-      <figure class="code"><figcaption><span>defs/resources.py</span></figcaption>
+        """``&lt;data_dir&gt;/warehouse/&lt;asset&gt;.parquet``, or one file per partition
+        under ``&lt;data_dir&gt;/warehouse/&lt;asset&gt;/`` (``starter.shared``, which the
+        Prefect flows use too)."""
+        return table_path(self.data_dir, asset, partition)</pre>
+        <ol class="notes"><li><code>table_path</code> comes from <code>src/starter/shared.py</code>, which the Prefect flows import too, so both sides agree on where a file lives: <code>&lt;data_dir&gt;/warehouse/&lt;asset&gt;.parquet</code>, or <code>&lt;data_dir&gt;/warehouse/&lt;asset&gt;/&lt;partition&gt;.parquet</code>.</li></ol></figure>
+      <figure class="code" data-source="src/starter/defs/resources.py"><figcaption><span>defs/resources.py</span></figcaption>
 <pre>@dg.definitions
 def resources() -&gt; dg.Definitions:
-    storage = LocalStorage(
-        data_dir=os.environ.get("DATA_ROOT", str(PROJECT_ROOT / "data")),
-        seeds_dir=str(PROJECT_ROOT / "seeds"),
-    )
+    storage = LocalStorage(data_dir=str(data_root()), seeds_dir=str(PROJECT_ROOT / "seeds"))
     return dg.Definitions(
         resources={"storage": storage, "io_manager": ParquetIOManager(storage=storage)}
     )</pre>
-        <ol class="notes"><li>The IO manager takes the same <code>storage</code> instance as a nested resource, so assets and the IO manager agree on paths.</li><li>A secret goes in as <code>dg.EnvVar("MY_API_KEY")</code>: Dagster reads it when the resource is used and never shows its value in the UI.</li><li>Tests build a <code>Definitions</code> with the same assets and their own <code>LocalStorage</code> pointing at a temporary directory (<code>tests/test_starter.py</code>).</li></ol>
+        <ol class="notes"><li><code>data_root()</code> (in <code>src/starter/shared.py</code>) is <code>$DATA_ROOT</code>, or <code>&lt;repo&gt;/data</code> when it is unset.</li><li>The IO manager takes the same <code>storage</code> instance as a nested resource, so assets and the IO manager agree on paths.</li><li>A secret goes in as <code>dg.EnvVar("MY_API_KEY")</code>: Dagster reads it when the resource is used and never shows its value in the UI.</li><li>Tests build a <code>Definitions</code> with the same assets and their own <code>LocalStorage</code> pointing at a temporary directory (<code>tests/test_starter.py</code>).</li></ol>
       </figure>
     </div>
     <aside>
@@ -369,7 +372,7 @@ def resources() -&gt; dg.Definitions:
         <div class="card"><h3>In Dagster</h3><p>A <code>ConfigurableIOManager</code> implements <code>handle_output(context, obj)</code> and <code>load_input(context)</code>. The key <code>io_manager</code> is the default for every asset; another key is chosen with <code>io_manager_key=</code> or <code>AssetSpec.with_io_manager_key</code>. Dagster's docs note that IO managers fit poorly when the work is SQL in a database; then use <code>deps</code> and do the IO yourself.</p></div>
         <div class="card"><h3>In the starter</h3><p>One Parquet IO manager, written out in full: one file per asset, one file per partition. It records <code>dagster/row_count</code> on every write, which the write guard reads back on the next run.</p></div>
       </div>
-      <figure class="code"><figcaption><span>src/starter/io_manager.py</span></figcaption>
+      <figure class="code" data-source="src/starter/io_manager.py"><figcaption><span>src/starter/io_manager.py</span></figcaption>
 <pre>class ParquetIOManager(dg.ConfigurableIOManager):
     storage: LocalStorage  <span class="c"># a nested resource: same paths as the assets use</span>
 
@@ -377,7 +380,11 @@ def resources() -&gt; dg.Definitions:
         partition = context.partition_key if context.has_partition_key else None
         path = self.storage.table_path(context.asset_key.to_user_string(), partition)
         path.parent.mkdir(parents=True, exist_ok=True)
-        obj.write_parquet(path)
+        <span class="c"># Write beside the target and rename: a crash mid-write leaves the</span>
+        <span class="c"># previous file in place instead of half a new one.</span>
+        temporary = path.with_suffix(".parquet.tmp")
+        obj.write_parquet(temporary)
+        temporary.replace(path)
         context.add_output_metadata(
             {"dagster/row_count": obj.height, "path": dg.MetadataValue.path(str(path))}
         )
@@ -385,6 +392,8 @@ def resources() -&gt; dg.Definitions:
     def load_input(self, context: dg.InputContext) -&gt; pl.DataFrame:
         asset = context.asset_key.to_user_string()
         if context.has_asset_partitions:
+            <span class="c"># A downstream asset reading a partitioned one gets every partition</span>
+            <span class="c"># it depends on, stacked.</span>
             paths = [self.storage.table_path(asset, k) for k in context.asset_partition_keys]
             return pl.concat([pl.read_parquet(p) for p in paths], how="diagonal")
         return pl.read_parquet(self.storage.table_path(asset))</pre>
@@ -417,7 +426,7 @@ def resources() -&gt; dg.Definitions:
         <div class="card"><h3>In the starter</h3><p><code>cities_by_continent</code> has one partition per continent. Its inputs are unpartitioned, so each partition reads the whole <code>countries</code> and <code>cities</code> tables and keeps its continent. <code>temperatures_landing</code> and <code>temperatures</code> have one partition per day.</p></div>
       </div>
       <h3>Static partitions</h3>
-      <figure class="code"><figcaption><span>defs/serving/cities_by_continent.py</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/serving/cities_by_continent.py"><figcaption><span>defs/serving/cities_by_continent.py</span></figcaption>
 <pre>CONTINENTS = dg.StaticPartitionsDefinition(
     ["africa", "asia", "europe", "north_america", "oceania", "south_america"]
 )
@@ -443,7 +452,7 @@ def cities_by_continent(
 make materialize    <span class="c"># loops over every key</span></pre></figure>
       <h3>Time partitions: one day per run</h3>
       <p>A source that publishes a day at a time maps onto daily partitions. The seed holds seven days of illustrative readings, so <code>end_date</code> (exclusive) stops the partitions there; without it, a new partition appears every day.</p>
-      <figure class="code"><figcaption><span>defs/landing/temperatures.py</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/landing/temperatures.py"><figcaption><span>defs/landing/temperatures.py</span></figcaption>
 <pre>DAYS = dg.DailyPartitionsDefinition(start_date="2026-12-01", end_date="2026-12-08")
 
 
@@ -458,7 +467,7 @@ def temperatures_landing(context: dg.AssetExecutionContext, storage: LocalStorag
     day = storage.read_seed("temperatures.csv").filter(pl.col("date") == context.partition_key)
     guard_row_count(context, day)  <span class="c"># compares with this day's previous run</span>
     return day</pre></figure>
-      <figure class="code"><figcaption><span>defs/clean/temperatures.py</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/clean/temperatures.py"><figcaption><span>defs/clean/temperatures.py</span></figcaption>
 <pre>@dg.asset(
     group_name="clean",
     kinds={"polars", "parquet"},
@@ -494,7 +503,7 @@ uv run dg launch --job temperatures_daily --partition 2026-12-03</pre></figure>
       <h4>Add one</h4>
       <ul><li>Pick the grain the source publishes in.</li><li><code>partitions_def=</code> on the asset; read <code>context.partition_key</code>.</li><li>The IO manager already writes one file per key.</li><li>A check on a partitioned asset: the same <code>partitions_def=</code>.</li></ul>
       <h4>Common mistakes</h4>
-      <ul><li>Putting partitioned and unpartitioned assets in one job: Dagster refuses. That is why <code>cities_by_continent</code> and the temperatures assets have no <code>cadence</code> tag.</li><li>A check without <code>partitions_def</code> on a partitioned asset: it loads every partition, and fails on the first day not yet built.</li><li><code>dg launch --assets '*'</code> once any asset is partitioned: launch groups or jobs separately.</li><li>Partition keys with characters that do not fit a file name or a tag: keep them lower-case with underscores.</li></ul>
+      <ul><li>A partitioned asset in an unpartitioned job: the definitions load, and the run fails when the asset reads its key (<code>Cannot access partition_key for a non-partitioned run</code>; lab scenario 12). That is why <code>cities_by_continent</code> and the temperatures assets have no <code>cadence</code> tag. Two <em>different</em> partitions definitions in one job are refused at load: <code>Selected assets must have the same partitions definitions</code>.</li><li>A check without <code>partitions_def</code> on a partitioned asset: it loads every partition, and fails on the first day not yet built.</li><li><code>dg launch --assets '*'</code> once any asset is partitioned: launch groups or jobs separately.</li><li>Partition keys with characters that do not fit a file name or a tag: keep them lower-case with underscores.</li></ul>
       <h4>Files</h4>
       <ul><li><code>defs/serving/cities_by_continent.py</code></li><li><code>defs/landing/temperatures.py</code></li><li><code>defs/clean/temperatures.py</code></li><li><code>Makefile</code> (<code>materialize</code>, <code>backfill</code>)</li></ul>
     </aside>
@@ -512,7 +521,7 @@ uv run dg launch --job temperatures_daily --partition 2026-12-03</pre></figure>
         <div class="card"><h3>Checks, after the write</h3><p>Rules about the data (a key is unique, a column is never null) recorded in the UI with metadata. <code>blocking=True</code> skips downstream assets in the same run when the check fails, and fails the run.</p></div>
       </div>
       <p><b>A blocking check does not protect the checked asset's own file.</b> The check runs after the IO manager has stored the output. Add a duplicate <code>iso3</code> to <code>seeds/countries.csv</code> and run <code>daily_refresh</code>: <code>countries.parquet</code> is rewritten with 15 rows, duplicate included; <code>countries_iso3_is_a_key</code> fails; <code>capital_cities</code> is skipped and keeps its previous file; the run fails and <code>dg launch</code> exits 1. This is how Dagster works, not a bug. What must never be written belongs in a guard, before the return.</p>
-      <figure class="code"><figcaption><span>defs/clean/countries.py</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/clean/countries.py"><figcaption><span>defs/clean/countries.py</span></figcaption>
 <pre>@dg.asset_check(asset=countries, blocking=True, description="iso3 is unique and never null.")
 def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
     nulls = countries["iso3"].null_count()
@@ -523,7 +532,7 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
     )</pre>
         <ol class="notes"><li>The parameter named after the asset is loaded through the IO manager.</li><li><code>cities_keys_not_null</code> in <code>defs/clean/cities.py</code> is the non-blocking kind: it records a failure but lets the run go on.</li></ol>
       </figure>
-      <figure class="code"><figcaption><span>src/starter/guards.py</span></figcaption>
+      <figure class="code" data-source="src/starter/guards.py"><figcaption><span>src/starter/guards.py</span></figcaption>
 <pre>def guard_row_count(
     context: dg.AssetExecutionContext,
     frame: pl.DataFrame,
@@ -547,7 +556,10 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
             "(a first run, or DAGSTER_HOME is not set and the instance is temporary)"
         )
     elif frame.height &lt; previous.value * (1 - max_shrink):
-        raise dg.Failure(...)</pre>
+        raise dg.Failure(
+            f"{name}: {frame.height} rows, down from {previous.value}; "
+            f"more than {max_shrink:.0%} smaller than the last run"
+        )</pre>
         <ol class="notes"><li>The previous row count comes from the instance: the IO manager recorded it as metadata on the last materialization. For a partitioned asset the filter asks for the same partition, so a small day is not compared with a large one.</li><li><b>The guard is only as good as the instance's history.</b> Without <code>DAGSTER_HOME</code>, each CLI command runs on a temporary instance that starts empty, so a shrink goes through with the warning above. <code>make install</code> writes an absolute <code>DAGSTER_HOME</code> into <code>.env</code>, which Dagster's CLI reads from the current directory.</li><li><code>tests/test_starter.py</code> cuts <code>countries.csv</code> from 14 rows to 2 between two runs: the landing step fails with "countries_landing: 2 rows, down from 14" and the landing file keeps its 14 rows. Another test checks that a day is compared with the same day.</li></ol>
       </figure>
       <p>Checks can also ride on the asset itself: <code>check_specs=[dg.AssetCheckSpec("has_rows", asset="summary")]</code> on the decorator, with results returned in <code>MaterializeResult(check_results=[dg.AssetCheckResult(passed=...)])</code>.</p>
@@ -573,7 +585,7 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
         <div class="card"><h3>In Dagster</h3><p><code>define_asset_job(name, selection=AssetSelection...)</code>. Selections compose: <code>AssetSelection.assets(...)</code>, <code>.groups(...)</code>, <code>.tag(key, value)</code>, <code>&amp;</code>, <code>|</code>, <code>.downstream()</code>. The default executor runs each step in its own process; <code>in_process_executor</code> runs them serially in one.</p></div>
         <div class="card"><h3>In the starter</h3><p><code>daily_refresh</code> selects by tag: every asset with <code>cadence=daily</code>. A new daily asset joins the job by carrying the tag; the job is never edited. <code>temperatures_daily</code> selects the three daily-partitioned assets by key (landing, clean, then <code>temperatures_published</code>), so every run of it targets one day. The checks of the selected assets run in the same run.</p></div>
       </div>
-      <figure class="code"><figcaption><span>defs/automation.py</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/automation.py"><figcaption><span>defs/automation.py</span></figcaption>
 <pre>daily_job = dg.define_asset_job(
     "daily_refresh",
     selection=dg.AssetSelection.tag("cadence", "daily"),
@@ -585,15 +597,17 @@ def countries_iso3_is_a_key(countries: pl.DataFrame) -&gt; dg.AssetCheckResult:
 <span class="c"># rather than joining the unpartitioned daily_refresh by tag.</span>
 temperatures_job = dg.define_asset_job(
     "temperatures_daily",
-    selection=dg.AssetSelection.assets("temperatures_landing", "temperatures"),
-    description="One day of temperatures, landing then clean, with the key check.",
+    selection=dg.AssetSelection.assets(
+        "temperatures_landing", "temperatures", "temperatures_published"
+    ),
+    description="One day of temperatures: landing, clean, the key check, then published.",
 )</pre></figure>
     </div>
     <aside>
       <h4>Add one</h4>
       <ul><li>A module-level <code>define_asset_job</code> under <code>defs/</code>.</li><li>Run it: <code>uv run dg launch --job daily_refresh</code>; a partitioned job takes <code>--partition 2026-12-03</code>.</li></ul>
       <h4>Common mistakes</h4>
-      <ul><li>Selecting assets with different partitions definitions in one job.</li><li>Jobs built in a loop without module-level names: the scan cannot see them.</li><li>Two jobs on schedules that include the same assets: they run twice.</li></ul>
+      <ul><li>Selecting assets with different partitions definitions in one job: refused at load. A partitioned asset in an unpartitioned job loads, and its run fails (chapter 6).</li><li>Jobs built in a loop without module-level names: the scan cannot see them.</li><li>Two jobs on schedules that include the same assets: they run twice.</li></ul>
       <h4>Files</h4>
       <ul><li><code>defs/automation.py</code></li></ul>
     </aside>
@@ -610,7 +624,7 @@ temperatures_job = dg.define_asset_job(
         <div class="card"><h3>In Dagster</h3><p><code>ScheduleDefinition(job=, cron_schedule=, execution_timezone=, default_status=)</code> for a fixed request; <code>@dg.schedule</code> on a function returning <code>RunRequest</code>s or a <code>SkipReason</code> when it must decide (which partition, whether to run). <code>run_key</code> deduplicates.</p></div>
         <div class="card"><h3>In the starter</h3><p>Two schedules: daily at 06:00 UTC for the tag-selected job, and one built from the partitioned job that requests the latest complete day at 07:00 UTC. The daemon that <code>dg dev</code> starts evaluates them while it is running.</p></div>
       </div>
-      <figure class="code"><figcaption><span>defs/automation.py</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/automation.py"><figcaption><span>defs/automation.py</span></figcaption>
 <pre>daily_schedule = dg.ScheduleDefinition(
     name="daily_refresh_schedule",
     job=daily_job,
@@ -618,7 +632,7 @@ temperatures_job = dg.define_asset_job(
     execution_timezone="UTC",
     default_status=dg.DefaultScheduleStatus.STOPPED,
 )</pre></figure>
-      <figure class="code"><figcaption><span>defs/automation.py: a schedule for a partitioned job</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/automation.py"><figcaption><span>defs/automation.py: a schedule for a partitioned job</span></figcaption>
 <pre><span class="c"># Built from the job's partitions: at 07:00 UTC it requests the latest</span>
 <span class="c"># complete day (yesterday), with the day as run_key so a day runs once.</span>
 temperatures_schedule = dg.build_schedule_from_partitioned_job(
@@ -655,9 +669,9 @@ def continents_weekly(context: dg.ScheduleEvaluationContext):
       <p class="lede">A sensor reacts to events (a finished run, a new file) with run requests. Declarative automation puts a condition on each asset, and an automation sensor evaluates the conditions.</p>
       <div class="split">
         <div class="card"><h3>In Dagster</h3><p><code>@dg.sensor</code> and <code>@dg.run_status_sensor</code> react to events. <code>AutomationCondition.eager()</code>, <code>.missing()</code> and <code>.on_cron(cron)</code> are conditions on an asset; an <code>AutomationConditionSensorDefinition</code> evaluates them for its target.</p></div>
-        <div class="card"><h3>In the starter</h3><p><code>capital_cities</code> declares <code>eager()</code>: run whenever <code>countries</code> or <code>cities</code> updates. <code>serving_automation_sensor</code> targets the serving group and ships STOPPED.</p></div>
+        <div class="card"><h3>In the starter</h3><p><code>capital_cities</code> declares <code>eager()</code>: run whenever <code>countries</code> or <code>cities</code> updates, unless the same run already rebuilt it. <code>serving_automation_sensor</code> targets the serving group and ships STOPPED.</p></div>
       </div>
-      <figure class="code"><figcaption><span>defs/automation.py</span></figcaption>
+      <figure class="code" data-source="src/starter/defs/automation.py"><figcaption><span>defs/automation.py</span></figcaption>
 <pre>serving_automation_sensor = dg.AutomationConditionSensorDefinition(
     name="serving_automation_sensor",
     target=dg.AssetSelection.groups("serving"),
@@ -671,7 +685,7 @@ def continents_weekly(context: dg.ScheduleEvaluationContext):
       <h4>Add one</h4>
       <ul><li><code>automation_condition=</code> on the asset; a sensor whose target includes it.</li><li>An event sensor: a module-level <code>@dg.sensor(job=...)</code> returning <code>RunRequest</code>s.</li></ul>
       <h4>Common mistakes</h4>
-      <ul><li>Arming a schedule and an automation sensor for the same assets: everything runs twice.</li><li>Expecting a STOPPED sensor to do anything: start it in the UI.</li></ul>
+      <ul><li>Expecting a schedule plus <code>eager()</code> to run an asset twice, or never twice. The rule in 1.13.31: <code>eager()</code> ignores an input update made by a run that also updated the asset itself. <code>capital_cities</code> is in the scheduled <code>daily_refresh</code> job and is eager: after <code>daily_refresh</code> the sensor requests nothing more, because one run updated the inputs and the table together. It does request a run when an input is updated by a run that left <code>capital_cities</code> out, for example <code>dg launch --assets countries_landing,countries</code>.</li><li>Expecting a STOPPED sensor to do anything: start it in the UI.</li></ul>
       <h4>Files</h4>
       <ul><li><code>defs/automation.py</code></li><li><code>defs/serving/capital_cities.py</code></li></ul>
     </aside>
@@ -717,14 +731,14 @@ uv run dagster instance concurrency get weather_api</pre></figure>
         <li><b>Run.</b> <code>uv run dg launch --assets &lt;name&gt;_landing,&lt;name&gt;</code>; open the files under <code>data/warehouse/</code> with <code>make query</code>.</li>
         <li><b>Test.</b> A test in <code>tests/</code> that runs the new assets and asserts on their output; <code>make test</code> (which also runs the convention tests), <code>make lint</code>.</li>
       </ol>
-      <figure class="code"><figcaption><span>tests/test_conventions.py: rules Dagster does not enforce</span></figcaption>
+      <figure class="code" data-source="tests/test_conventions.py"><figcaption><span>tests/test_conventions.py: rules Dagster does not enforce</span></figcaption>
 <pre>def test_every_asset_is_in_a_layer(assets):
     """A typo in deps=[...] shows up here as {'&lt;typo&gt;': 'default'}."""
     assert {name: a.group_name for name, a in assets.items() if a.group_name not in LAYERS} == {}
 ...
 def test_default_io_manager_writes_parquet(defs):
     assert isinstance(defs.resources.get("io_manager"), ParquetIOManager)</pre></figure>
-      <figure class="code"><figcaption><span>tests/test_starter.py: running assets in a test</span></figcaption>
+      <figure class="code" data-source="tests/test_starter.py"><figcaption><span>tests/test_starter.py: running assets in a test</span></figcaption>
 <pre>def test_daily_job_end_to_end(defs, data_root):
     job = defs.resolve_job_def("daily_refresh")
     result = job.execute_in_process(instance=dg.DagsterInstance.ephemeral())
@@ -772,13 +786,13 @@ def test_default_io_manager_writes_parquet(defs):
         <div class="card"><h3>In Dagster</h3><p>Four parts: <b>storage</b> (runs, event logs, schedule state; Postgres in production), the <b>code server</b> (<code>dagster code-server start</code> or <code>dagster api grpc</code>: imports your code and serves it over gRPC), the <b>webserver</b> (UI and GraphQL) and the <b>daemon</b> (schedules, sensors, run queue, run monitoring). <code>dagster.yaml</code> configures the instance; <code>workspace.yaml</code> tells the webserver and daemon where the code servers are.</p></div>
         <div class="card"><h3>In the starter</h3><p><code>make deploy-up</code> builds one image from <code>uv.lock</code> and starts four containers: <code>postgres</code>, <code>usercode</code>, <code>webserver</code>, <code>daemon</code>. The UI is on <code>127.0.0.1:43117</code>. <code>make deploy-check</code> verifies it. <code>deploy/systemd/</code> and <code>deploy/kubernetes/</code> describe the same parts as systemd services and on the official Helm chart.</p></div>
       </div>
-      <figure class="code"><figcaption><span>deploy/workspace.yaml</span></figcaption>
+      <figure class="code" data-source="deploy/workspace.yaml"><figcaption><span>deploy/workspace.yaml</span></figcaption>
 <pre>load_from:
   - grpc_server:
       host: usercode               # the compose service name
       port: 4000
       location_name: dagster_builder</pre></figure>
-      <figure class="code"><figcaption><span>deploy/dagster.yaml</span></figcaption>
+      <figure class="code" data-source="deploy/dagster.yaml"><figcaption><span>deploy/dagster.yaml</span></figcaption>
 <pre>storage:
   postgres:
     postgres_db:
@@ -792,7 +806,7 @@ run_coordinator:
   class: QueuedRunCoordinator
   config:
     max_concurrent_runs: 4
-
+...
 run_launcher:
   module: dagster.core.launcher
   class: DefaultRunLauncher</pre>
@@ -838,7 +852,7 @@ run_launcher:
         <div class="card"><h3>In the starter</h3><p>Prefect reads only days Dagster has published; a day is published only after its check passed in the same run; this holds however the flow is started. The last asset of <code>temperatures_daily</code>, <code>temperatures_published</code>, runs after the blocking key check and writes <code>data/published/temperatures/&lt;day&gt;.json</code> with a fingerprint of the checked file. The sensor <code>temperatures_to_prefect</code> (STOPPED by default) sends the event <code>dagster.temperatures.day_ready</code> for each newly published day. A Prefect deployment triggered by it runs the briefing flow for that day: read the published day, one task per city, pause for a person if a reading is unusual, write a briefing, deliver it with retries. Prefect never writes into <code>data/warehouse/</code>.</p></div>
         <div class="card"><h3>Install and run</h3><p>Optional: <code>uv sync --group prefect</code> (Prefect 3.9.8 resolves next to Dagster 1.13.31 in one environment). <code>make prefect-server</code>, <code>make prefect-serve</code>, <code>make dev-handoff</code>, <code>make handoff-on</code>, then <code>make backfill DAYS=2026-12-03</code>. <code>make prefect-check</code> verifies the Prefect side.</p></div>
       </div>
-      <figure class="code"><figcaption><span>src/starter_prefect/briefing.py (shortened)</span></figcaption>
+      <figure class="code"><figcaption><span>src/starter_prefect/briefing.py, shortened and rejoined: not a verbatim copy</span></figcaption>
 <pre>@flow(name="daily-temperature-briefing", log_prints=True)
 def temperature_briefing(day: date, require_approval: bool = True, fail_first_delivery: bool = False):
     readings = load_day(day)                          # NotPublished unless Dagster published this file
@@ -860,14 +874,15 @@ def temperature_briefing(day: date, require_approval: bool = True, fail_first_de
         <li><b>Event, not import.</b> The sensor POSTs to <code>$PREFECT_API_URL/events</code> with the standard library, so the code location and its image need no Prefect. Without <code>PREFECT_API_URL</code> it skips with "Prefect not configured". The event id derives from (run, day); Prefect 3.9.8 ignored a repeated id, so a retried tick does not start a second run.</li>
         <li><b>The alternative.</b> <code>HANDOFF_DEPLOYMENT=daily-temperature-briefing/served</code> makes the sensor create a run of that deployment directly (with an idempotency key). Event: decoupled, Dagster does not know who listens, more listeners need no Dagster change. Direct call: one moving part less (no trigger to get wrong), but Dagster must know the deployment's name and breaks when it is renamed.</li>
       </ol>
-      <figure class="code"><figcaption><span>src/starter_prefect/serve.py: the trigger</span></figcaption>
+      <figure class="code" data-source="src/starter_prefect/serve.py"><figcaption><span>src/starter_prefect/serve.py: the trigger</span></figcaption>
 <pre>ON_DAGSTER_HANDOFF = DeploymentEventTrigger(
     name="served-briefing-on-dagster-handoff",
     expect={HANDOFF_EVENT},
     match={"prefect.resource.id": HANDOFF_RESOURCE},
     parameters={"day": "{{ event.payload.day }}"},
 )
-temperature_briefing.serve(name="served", triggers=[ON_DAGSTER_HANDOFF])</pre></figure>
+...
+    temperature_briefing.serve(name="served", triggers=[ON_DAGSTER_HANDOFF])</pre></figure>
 
       <h3>Concept by concept</h3>
       <div class="scroll"><table class="stack">
@@ -913,7 +928,7 @@ temperature_briefing.serve(name="served", triggers=[ON_DAGSTER_HANDOFF])</pre></
 
 <footer class="band">
   <div class="wrap">
-    <p>Excerpts are copied from the repository; lines marked <code>...</code> were left out and comments shortened. Blocks marked "Illustration" are not in the repository but were run against the installed Dagster. Concept descriptions follow the Dagster documentation for the 1.13 line. <a href="#top">Back to top</a></p>
+    <p>Excerpts captioned with a file name are copied verbatim from it; a line of <code>...</code> marks lines left out (<code>tests/test_guide_excerpts.py</code> checks this). Blocks marked "Illustration" are not in the repository but were run against the installed Dagster; the "shortened" briefing excerpt is condensed by hand. Concept descriptions follow the Dagster documentation for the 1.13 line. <a href="#top">Back to top</a></p>
   </div>
 </footer>
 

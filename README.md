@@ -237,8 +237,11 @@ module scope under `defs/` is registered as an asset.
 **Automation instead of a schedule.** `capital_cities` declares
 `automation_condition=dg.AutomationCondition.eager()`;
 `serving_automation_sensor` (STOPPED) evaluates it, so once started the view
-rebuilds whenever `countries` or `cities` update. Do not also put the same
-assets on a schedule.
+rebuilds whenever `countries` or `cities` update. It is also in the scheduled
+`daily_refresh` job, and that does not make it run twice: `eager()` ignores
+an input update made by a run that also rebuilt the asset itself. It does
+rebuild after a run that updates an input without it (for example
+`uv run dg launch --assets countries_landing,countries`).
 
 ## Deploying it
 

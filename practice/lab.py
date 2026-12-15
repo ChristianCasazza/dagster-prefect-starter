@@ -1,4 +1,4 @@
-"""The break-it lab: practise diagnosing Dagster problems on a broken copy.
+"""The break-it lab: practise diagnosing Dagster (and Prefect handoff) problems on a broken copy.
 
     uv run python practice/lab.py list
     uv run python practice/lab.py start 3     # copy the project, break it, show the report

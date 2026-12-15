@@ -49,8 +49,12 @@ compute_logs:
   config:
     base_dir: /opt/dagster/data/compute_logs
 
-# The daemon notices runs whose process died (for example when the user-code
-# container restarts) and marks them failed instead of leaving them STARTED.
+# The daemon fails runs that take too long to start (start_timeout_seconds,
+# default 180) or to cancel (cancel_timeout_seconds, default 180), and runs
+# that pass max_runtime_seconds (default 0: no limit). It does NOT notice a
+# run whose process died: DefaultRunLauncher cannot check a run worker's
+# health (supports_check_run_worker_health is False in dagster 1.13.31), so
+# such a run stays STARTED until you terminate it (deploy/README.md).
 run_monitoring:
   enabled: true
   poll_interval_seconds: 30
