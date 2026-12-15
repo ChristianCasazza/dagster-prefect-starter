@@ -244,7 +244,8 @@ prefect-deploy:
 prefect-worker:
 	$(PREFECT) prefect worker start --pool briefings
 
-# A run by hand, without Dagster: make prefect-run DAY=2026-12-01 [DEPLOYMENT=worker]
+# A run by hand, without the handoff sensor (the flow still refuses a day
+# Dagster has not published): make prefect-run DAY=2026-12-01 [DEPLOYMENT=worker]
 # [PARAMS="-p fail_first_delivery=true -p require_approval=false"]
 prefect-run:
 	$(PREFECT) prefect deployment run daily-temperature-briefing/$(DEPLOYMENT) -p day=$(DAY) $(PARAMS)

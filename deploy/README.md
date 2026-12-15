@@ -349,14 +349,16 @@ Bring it down with `deploy-prefect-down`/`-clean`, not `deploy-down`, which
 only knows `compose.yaml`.
 
 ```
-make deploy-run-day ---> run in usercode ---> materialization + key check (Postgres, data volume)
+make deploy-run-day ---> run in usercode ---> landing, clean, key check, temperatures_published (Postgres, data volume)
 daemon asks usercode to evaluate temperatures_to_prefect (every 30 s)
    usercode --POST http://prefect-server:4200/api/events--> event dagster.temperatures.day_ready
 prefect-server: trigger matches -> creates a flow run of daily-temperature-briefing/served
 prefect-flows polls, starts the run: reads /opt/dagster/data (ro), writes /opt/dagster/actions
 ```
 
-Real output after `make deploy-run-day DAY=2026-12-03` with the sensor on:
+Real output after `make deploy-run-day DAY=2026-12-03` with the sensor on
+(recorded before `temperatures_published` was added; the container stack
+has not been run since that change):
 
 ```
 sensor   temperatures_to_prefect          RUNNING ticks 2, failed 0
@@ -423,9 +425,9 @@ did nothing". `check.py` shows `STOPPED ticks 0` for the first; for the
 second (no `PREFECT_API_URL` in `usercode`, e.g. the stack started with
 `make deploy-up`) every tick is skipped with `Prefect not configured:
 PREFECT_API_URL is not set where this code location runs.` and nothing is
-consumed. Lab scenarios 13 to 20 (`practice/`) cover these and more:
+consumed. Lab scenarios 13 to 21 (`practice/`) cover these and more:
 trigger mismatch, workers on the wrong pool, the temporary server,
-unawaited futures, a day Dagster has not built.
+unawaited futures, a day Dagster has not published, a re-run whose check failed.
 
 **Deleting a deployment leaves its trigger.** `prefect deployment delete`
 (or the UI) removes the deployment; its trigger automation stays and fails

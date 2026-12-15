@@ -43,6 +43,16 @@ def shrink_countries_seed(tree: Path) -> None:
     path.write_text("\n".join(lines[:3]) + "\n")
 
 
+def add_resent_temperatures(tree: Path) -> None:
+    """seeds/temperatures_resent.csv: the seed plus a second Berlin reading
+    for 2026-12-03, as a source might re-send a day with a correction."""
+    seed = tree / "seeds" / "temperatures.csv"
+    text = seed.read_text()
+    if "2026-12-03,Berlin," not in text or not text.endswith("\n"):
+        raise EditDoesNotApply("seeds/temperatures.csv: expected a Berlin row for 2026-12-03")
+    (tree / "seeds" / "temperatures_resent.csv").write_text(text + "2026-12-03,Berlin,0.6,5.1\n")
+
+
 # The Prefect scenarios run three long-lived commands, one per terminal, in the
 # copy (whose .env sets DEV_PORT=47252 and LOCAL_PREFECT_PORT=47251).
 PREFECT_UP = [
@@ -619,12 +629,18 @@ SCENARIOS = [
               sensor   temperatures_to_prefect          STOPPED ticks 0, failed 0
 
             Fix: `make handoff-on` (or the toggle under Automation in the UI). Then
-            the next day materialized is handed off within about 30 seconds. The day
+            the next day published is handed off within about 30 seconds. The day
             already built is NOT handed off: on its first tick the sensor starts
-            after what existed when it was switched on (it does not replay
-            history). Run that day by hand, `make prefect-run DAY=2026-12-03`, or
-            materialize it again (`make backfill DAYS=2026-12-03`), which the
-            sensor hands off as a new materialization.
+            after what was published when it was switched on (it does not replay
+            history; `make prefect-runs` still says "No flow runs found." a minute
+            later). Run that day by hand, `make prefect-run DAY=2026-12-03` (it is
+            published, so the flow accepts it), or build it again
+            (`make backfill DAYS=2026-12-03`): that run publishes the day again,
+            and the sensor hands off every new publication. Either way the run
+            was Completed, and `make prefect-check` then shows
+              handoff events in the last 24h: 1
+              flow runs in the last 24h: Completed 1
+            (after the rebuild).
 
             Lesson: "no run" has two halves. Count the events Prefect received
             (prefect-check) before debugging Prefect; zero events means the sender.
@@ -856,44 +872,51 @@ SCENARIOS = [
         prefect=True,
     ),
     Scenario(
-        title="The briefing fails: the file does not exist",
+        title="The briefing refuses a day: not published",
         symptom="""
             I ran the briefing by hand for 2026-12-07 from the Prefect UI ("Run",
-            day 2026-12-07). It failed at once with DayNotReady. Is Prefect
+            day 2026-12-07). It failed at once with NotPublished. Is Prefect
             reading the wrong folder?
         """,
         reproduce=[
             *PREFECT_UP,
             "make prefect-run DAY=2026-12-07",
-            "ls data/warehouse/temperatures",
+            "ls data/published/temperatures data/warehouse/temperatures",
         ],
         edits=[],
         hints=[
             "Read the whole error message, not just the exception name.",
-            "Who writes data/warehouse/temperatures/<day>.parquet?",
-            "Has Dagster materialized that day in this copy?",
+            "Who writes data/published/temperatures/<day>.json, and when?",
+            "Has Dagster built and checked that day in this copy?",
         ],
         solution="""
-            Root cause: nothing is wrong with Prefect. Dagster has not produced
-            temperatures for 2026-12-07 in this deployment, and the flow only reads
-            Dagster's curated files; it never builds them.
+            Root cause: nothing is wrong with Prefect. Dagster has not published
+            temperatures for 2026-12-07 in this deployment. The flow reads a day
+            only through starter.shared.read_published, which needs the record
+            Dagster writes after the day's key check passed. It never builds data.
 
-            Evidence, the flow run's error:
-              DayNotReady: .../data/warehouse/temperatures/2026-12-07.parquet does
-              not exist: Dagster has not produced temperatures for 2026-12-07 yet
-              (materialize it first: make backfill DAYS=2026-12-07)
-            and `ls data/warehouse/temperatures` has no such file.
+            Evidence, the flow run's error (served process log, path trimmed):
+              NotPublished: temperatures 2026-12-07 is not published: no record at
+              .../data/published/temperatures/2026-12-07.json. Dagster writes it
+              after the day's check passes (make backfill DAYS=2026-12-07).
+            and `ls` finds neither data/published/temperatures nor
+            data/warehouse/temperatures.
 
             Fix: `make handoff-on`, then `make backfill DAYS=2026-12-07` in
-            Dagster: once the key check passed, the sensor hands the day off and
-            the briefing starts by itself. (Berlin had frost that day, so the run
-            then pauses for approval: `make prefect-approve RUN=<id>`.) Running it
-            by hand again also works once the file exists. `make prefect-check`
-            keeps listing the failed run for the rest of the window.
+            Dagster. That run lands, cleans, checks and publishes the day:
+              check  temperatures_date_city_is_a_key  passed
+              table  temperatures_published           4 rows
+            and the sensor hands the published day off, so the briefing starts by
+            itself (`2026-12-07: 4 rows, published by Dagster run f1f9e395-...`).
+            Berlin had frost that day, so the run then pauses for approval:
+            `make prefect-approve RUN=<id>`. Running it by hand again also works
+            now. `make prefect-check` keeps listing the failed run for the rest
+            of the window.
 
-            Lesson: runs started by the event can only come after Dagster built and
-            checked the day; runs started by hand or by a Prefect schedule can
-            come before. The flow fails loudly instead of briefing on nothing.
+            Lesson: the flow reads only days Dagster has published, and a day is
+            published only after its check passed in the same run. That holds
+            however the flow is started: by the event, by hand, or by a Prefect
+            schedule. The flow fails loudly instead of briefing on nothing.
         """,
         prefect=True,
     ),
@@ -983,6 +1006,68 @@ SCENARIOS = [
 
             Lesson: a sensor runs in the code server, so it sees the code server's
             environment, not your shell's or the daemon's.
+        """,
+        prefect=True,
+    ),
+    Scenario(
+        title="The briefing refuses a day that was fine yesterday",
+        symptom="""
+            Yesterday the briefing for 2026-12-03 went out fine. This morning our
+            source re-sent that day, Dagster re-ran it, and when we ran the
+            briefing again it failed with "changed after it was published". The
+            Parquet file for the day is right there, newer than ever. Did
+            something corrupt it?
+        """,
+        reproduce=[
+            "make prefect-server                        # terminal 1",
+            "make prefect-serve                         # terminal 2",
+            "make backfill DAYS=2026-12-03              # yesterday: built and published",
+            "make prefect-run DAY=2026-12-03",
+            "cp seeds/temperatures_resent.csv seeds/temperatures.csv   # the re-send",
+            "make backfill DAYS=2026-12-03              # this morning",
+            "make prefect-run DAY=2026-12-03",
+        ],
+        edits=[add_resent_temperatures],
+        hints=[
+            "Did this morning's Dagster run succeed? Read all of its summary.",
+            "What does the flow compare before it reads a day?",
+            "Open data/published/temperatures/2026-12-03.json: which run wrote it?",
+        ],
+        solution="""
+            Root cause: nothing is corrupt; the safeguard worked. The re-sent seed
+            has Berlin twice for 2026-12-03. This morning's run wrote the new
+            temperatures/2026-12-03.parquet (5 rows), then the blocking key check
+            failed, so temperatures_published did not run. The published record
+            is still yesterday's, with yesterday's fingerprint. The flow compares
+            the file with that fingerprint and refuses a file no check has passed.
+
+            Evidence: this morning's `make backfill` fails (summary trimmed):
+              FAILURE  temperatures_daily [2026-12-03]  (run 347ba93f)
+                table  temperatures_landing             5 rows
+                table  temperatures                     5 rows
+                check  temperatures_date_city_is_a_key  FAILED
+            with no temperatures_published line. The record still names
+            yesterday's run ("dagster_run_id": "94499e22-..."). The flow run
+            (served process log, path trimmed):
+              Finished in state Failed('Flow run encountered an exception:
+              NotPublished: temperatures 2026-12-03:
+              .../data/warehouse/temperatures/2026-12-03.parquet changed after it
+              was published (Dagster run 94499e22-1313-4b06-a637-aea3d8f0362f).
+              The newer file has not passed its check; look at the latest Dagster
+              run for that day.')
+
+            Fix: fix the source (or dedupe in the clean step if two readings a day
+            are expected), here `cp ../../../seeds/temperatures.csv seeds/`, and
+            run the day again: `make backfill DAYS=2026-12-03` passes the check,
+            publishes the new file, and `make prefect-run DAY=2026-12-03`
+            completes. Yesterday's file is gone: the record shows that the file
+            changed, it cannot bring the old one back.
+
+            Lesson: a blocking check stops what is downstream inside Dagster, but
+            the checked file is already replaced. The published record carries
+            the check's verdict to readers outside Dagster: Prefect reads only
+            days Dagster has published, and a day is published only after its
+            check passed in the same run.
         """,
         prefect=True,
     ),

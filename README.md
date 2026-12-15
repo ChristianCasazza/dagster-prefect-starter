@@ -32,7 +32,7 @@ Then, when you want to see a real deployment or practise debugging one:
 make deploy-up      # the same project as four containers: Postgres, code server, webserver, daemon
 make deploy-check   # verify it: locations, daemons, runs, schedule and sensor ticks
 make deploy-clean   # remove the containers and their volumes
-make lab ARGS=list  # twenty broken copies of this project to diagnose (practice/)
+make lab ARGS=list  # twenty-one broken copies of this project to diagnose (practice/)
 ```
 
 And, optionally, Prefect downstream of the data (below):
@@ -77,13 +77,15 @@ src/starter/
     serving/capital_cities.py     a SQL transform run with DuckDB over the Parquet files
     serving/capital_cities.sql    the SQL it runs
     serving/cities_by_continent.py  a partitioned asset (one partition per continent)
+    serving/temperatures_published.py  the record that a day passed its check (what Prefect reads)
     automation.py                 a job by tag + schedule, a partitioned job + schedule, a sensor
-    handoff.py                    the sensor that hands each checked day to Prefect (STOPPED)
+    handoff.py                    the sensor that hands each published day to Prefect (STOPPED)
 src/starter_prefect/              optional Prefect flows downstream of the data (briefing.py, serve.py)
 tests/test_starter.py             loads the definitions and runs everything into a temp dir
 tests/test_conventions.py         project rules: layer groups, descriptions, key checks, io_manager
 tests/test_deploy_check.py        deploy/check.py on canned GraphQL answers
 tests/test_handoff.py             the handoff sensor against a fake Prefect API (no Prefect needed)
+tests/test_published.py           a day is published only after its check passed; changed files are refused
 tests/test_prefect_briefing.py    the Prefect flow on Prefect's test harness (skipped without Prefect)
 tests/test_deploy_check_prefect.py deploy/check_prefect.py on canned REST answers
 tests/test_practice_lab.py        every lab scenario still applies to the current tree
@@ -102,11 +104,12 @@ The graph, left to right:
 ```
 seeds/*.csv -> countries_landing -> countries -+-> capital_cities        (DuckDB SQL)
             -> cities_landing    -> cities    -+-> cities_by_continent   (one partition per continent)
-            -> temperatures_landing -> temperatures                      (one partition per day)
+            -> temperatures_landing -> temperatures -> temperatures_published  (one partition per day)
 ```
 
 Outputs are Parquet files under `data/warehouse/` (one file per asset, one
-per partition for partitioned assets, such as `temperatures/2026-12-03.parquet`).
+per partition for partitioned assets, such as `temperatures/2026-12-03.parquet`),
+and one small JSON record per published day under `data/published/temperatures/`.
 
 ## How it is organised
 
@@ -272,14 +275,20 @@ report sent, a ticket, a call to someone else's API), it is a Prefect flow.
 Prefect only reads Dagster's Parquet files and writes to its own folder
 (`ACTIONS_ROOT`, default `data/actions/`), never into `data/warehouse/`.
 
+**The guarantee.** Prefect reads only days Dagster has published; a day is
+published only after its check passed in the same run; this holds however
+the flow is started (by the event, by hand, or by a Prefect schedule).
+
 ```
  Dagster (owns the data)                                Prefect (owns the actions)
  temperatures_landing -> temperatures [day]             deployment daily-temperature-briefing
-        key check passed for that day                     trigger: event dagster.temperatures.day_ready
-                 |                                                 |  day = {{ event.payload.day }}
+        key check (blocking)                              trigger: event dagster.temperatures.day_ready
+        -> temperatures_published [day]                            |  day = {{ event.payload.day }}
+           data/published/temperatures/<day>.json                  v
  sensor temperatures_to_prefect --- POST /api/events ---> flow run temperature_briefing(day)
- (STOPPED by default; cursor = last          read data/warehouse/temperatures/<day>.parquet
-  materialization handed off)                one task per city -> flag frost/heat
+ (STOPPED by default; watches                load_day: read_published -> refuses a day with no
+  temperatures_published)                      record, or whose file changed since it was published
+                                             one task per city -> flag frost/heat
                                              flagged? pause for a person's approval
                                              write data/actions/briefings/<day>.md (+ artifact)
                                              deliver (retries) -> data/actions/outbox/<day>.md
@@ -289,13 +298,25 @@ Prefect only reads Dagster's Parquet files and writes to its own folder
   user would, with comments for a Dagster user. Unusual reading = a minimum
   below 0 C (frost) or a maximum above 30 C (heat); with the seed data,
   2026-12-03 and 2026-12-04 flag nothing and the other days flag Berlin.
+- **The publish step**: `src/starter/defs/serving/temperatures_published.py`,
+  the last asset of the `temperatures_daily` job. It runs after
+  `temperatures` and its blocking key check, in the same run, and writes
+  `data/published/temperatures/<day>.json`: a SHA-256 fingerprint of the
+  checked Parquet file, the row count and the Dagster run id. On a day whose
+  check fails it never runs. Launched on its own it refuses, because no check
+  ran in that run. The flow reads a day only through
+  `starter.shared.read_published`, which raises `NotPublished` for a day
+  with no record, and for a file that changed after it was published (a
+  later run rewrote it and its check failed).
 - **The handoff**: `src/starter/defs/handoff.py`, a plain `@dg.sensor`
-  (shipped STOPPED). For each new materialization of a day of
-  `temperatures` whose blocking key check passed in that run, it POSTs one
-  custom event to the Prefect REST API with the standard library: the
-  Dagster side never imports Prefect, and without `PREFECT_API_URL` it skips
-  with "Prefect not configured". A re-run of a day is handed off again; starting
-  the sensor does not replay history. `HANDOFF_DEPLOYMENT=<flow>/<deployment>`
+  (shipped STOPPED). It watches `temperatures_published` and makes no
+  quality decision of its own: for each newly published day it POSTs one
+  custom event to the Prefect REST API with the standard library (at most 10
+  days per tick, 5 s per call). The Dagster side never imports Prefect, and
+  without `PREFECT_API_URL` it skips with "Prefect not configured". Its ticks
+  read "Skipped" because it starts no Dagster run; the skip message says what
+  was handed off. A day published again is handed off again; starting the
+  sensor does not replay history. `HANDOFF_DEPLOYMENT=<flow>/<deployment>`
   switches it to creating a run of that deployment directly (simpler; Dagster
   then knows who listens). The `docs/guide` chapter explains the choices.
 - **Install**: `uv sync --group prefect` (Prefect 3.9.8, in the same
@@ -319,7 +340,7 @@ Makefile also keeps `PREFECT_HOME` in `data/` (never `~/.prefect`) and turns
 Prefect's telemetry off (`PREFECT_SERVER_ANALYTICS_ENABLED=false`,
 `DO_NOT_TRACK=1`). The deployment has no schedule: the event starts it. Use
 the served deployment or the worker one, not both at once (one event would
-start two runs). Lab scenarios 13 to 20 (`practice/`) break the handoff on
+start two runs). Lab scenarios 13 to 21 (`practice/`) break the handoff on
 purpose.
 
 ## When you outgrow this

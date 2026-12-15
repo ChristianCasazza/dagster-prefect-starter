@@ -14,8 +14,10 @@ A small, complete data project that runs offline:
   helper library and no factory layer, on purpose.
 - **Prefect owns the actions (optional).** One flow, downstream of Dagster,
   turns a day of clean temperatures into a briefing that a person approves.
-- **They meet at one event.** A Dagster sensor tells Prefect a day is ready,
-  only after that day's check passed.
+- **They meet at one record and one event.** Prefect reads only days Dagster
+  has published; a day is published only after its check passed in the same
+  run; this holds however the flow is started. A Dagster sensor sends one
+  event per newly published day.
 
 The rule that decides where new work goes: **a dataset others will query is
 a Dagster asset; an action in the world is a Prefect flow.**
@@ -38,29 +40,31 @@ clean     countries, cities, temperatures        typed columns, key check each
    v
 serving   capital_cities                         DuckDB SQL over the Parquet
           cities_by_continent                    one partition per continent
-
-clean temperatures for a day, check passed
-   |      sensor temperatures_to_prefect (ships STOPPED)
+          temperatures_published                 per day, after the blocking check passed
+                                                 in the same run: data/published/.../<day>.json
+   |      sensor temperatures_to_prefect (ships STOPPED) watches temperatures_published
    v      event "dagster.temperatures.day_ready" -> Prefect API
                                        Prefect (src/starter_prefect)
 flow daily-temperature-briefing(day)
-   load_day -> assess_city per city -> pause for approval if flagged
+   load_day (read_published: refuses an unpublished day or a changed file)
+   -> assess_city per city -> pause for approval if flagged
    -> write_briefing -> deliver (retries)
    writes only under data/actions/
 ```
 
 | Kind | Names |
 |---|---|
-| Assets (8) | `countries_landing`, `cities_landing`, `temperatures_landing`, `countries`, `cities`, `temperatures`, `capital_cities`, `cities_by_continent` |
+| Assets (9) | `countries_landing`, `cities_landing`, `temperatures_landing`, `countries`, `cities`, `temperatures`, `capital_cities`, `cities_by_continent`, `temperatures_published` |
 | Checks (3) | `countries_iso3_is_a_key` (blocking), `cities_keys_not_null`, `temperatures_date_city_is_a_key` (blocking, per day) |
-| Jobs | `daily_refresh` (every asset tagged `cadence=daily`), `temperatures_daily` (one day per run) |
+| Jobs | `daily_refresh` (every asset tagged `cadence=daily`), `temperatures_daily` (one day per run: landing, clean, the key check, then published) |
 | Schedules | `daily_refresh_schedule` 06:00 UTC, `temperatures_daily_schedule` 07:00 UTC. Both ship STOPPED |
 | Sensors | `serving_automation_sensor` (evaluates `AutomationCondition.eager()` on serving), `temperatures_to_prefect` (the handoff). Both ship STOPPED |
 | Partitions | `temperatures*`: daily, 2026-12-01 to 2026-12-07. `cities_by_continent`: six static keys |
 | Prefect | flow `daily-temperature-briefing`, deployment `served` (or the work-pool one in `prefect.yaml`), no schedule: the event starts it |
 
 Outputs: `data/warehouse/<asset>.parquet`, or
-`data/warehouse/<asset>/<partition>.parquet`. Run history:
+`data/warehouse/<asset>/<partition>.parquet`. Published records:
+`data/published/temperatures/<day>.json`. Run history:
 `data/dagster_home/`. Prefect state: `data/prefect_home/`. Prefect outputs:
 `data/actions/`. All of `data/` is gitignored and safe to delete with
 `make clean-data`.
@@ -70,16 +74,16 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | Path | What it is |
 |---|---|
 | `src/starter/definitions.py` | The code location. Loads everything under `defs/` |
-| `src/starter/shared.py` | Paths and the handoff event name. Imports neither orchestrator |
+| `src/starter/shared.py` | Paths, the handoff event name, and the published record (`publish`, `read_published`, `NotPublished`). Imports neither orchestrator |
 | `src/starter/resources.py` | `LocalStorage`, the one `ConfigurableResource` |
 | `src/starter/io_manager.py` | `ParquetIOManager`, written out in full |
 | `src/starter/guards.py` | `guard_row_count`, the write guard |
 | `src/starter/defs/resources.py` | Registers `storage` and `io_manager` |
 | `src/starter/defs/landing/` | `seeds.py` (multi-asset), `temperatures.py` (daily partitions, defines `DAYS`) |
 | `src/starter/defs/clean/` | One file per dataset: the asset and its key check |
-| `src/starter/defs/serving/` | `capital_cities.py` + `.sql`, `cities_by_continent.py` |
+| `src/starter/defs/serving/` | `capital_cities.py` + `.sql`, `cities_by_continent.py`, `temperatures_published.py` |
 | `src/starter/defs/automation.py` | Jobs, schedules, the automation sensor |
-| `src/starter/defs/handoff.py` | The sensor that hands checked days to Prefect |
+| `src/starter/defs/handoff.py` | The sensor that hands published days to Prefect |
 | `src/starter_prefect/` | `briefing.py` (the flow), `serve.py` (serve it with its event trigger) |
 | `prefect.yaml` | The work-pool deployment of the same flow |
 | `seeds/` | The three input CSVs |
@@ -87,7 +91,7 @@ Outputs: `data/warehouse/<asset>.parquet`, or
 | `scripts/run_summary.py` | Prints what a run did; `dg launch` itself prints nothing |
 | `deploy/` | Container stack (`compose.yaml`, `Dockerfile`, `dagster.yaml`, `workspace.yaml`), `compose.prefect.yaml`, health checks `check.py` and `check_prefect.py`, `sensor.py` (start/stop a sensor over the API) |
 | `deploy/systemd/`, `deploy/kubernetes/` | Unit templates; Helm values |
-| `practice/` | The break-it lab: `lab.py`, `scenarios.py` (20 scenarios) |
+| `practice/` | The break-it lab: `lab.py`, `scenarios.py` (21 scenarios) |
 | `docs/guide/` | The concept guide, a static page |
 | `.agents/skills/asset-builder/` | Step-by-step for adding a dataset, check, partition, schedule or resource |
 
@@ -142,7 +146,7 @@ Use `uv`, never pip or poetry. Run everything from the repository root.
 | A derived table | `defs/serving/` | SQL with DuckDB or Polars; `deps=[...]` for SQL assets |
 | A job, schedule or sensor | `defs/automation.py` | Ships STOPPED |
 | A resource | Class in `resources.py`, registered in `defs/resources.py` | Tests swap it for a temporary one |
-| An action on finished data | A flow in `src/starter_prefect/` | Reads via `starter.shared`, writes under `actions_root()` |
+| An action on finished data | A flow in `src/starter_prefect/` | Reads only through `starter.shared.read_published`, writes under `actions_root()` |
 | A deployment change | `deploy/` | Never put deployment code in `src/` |
 | A practice scenario | One `Scenario` in `practice/scenarios.py` | Reproduce it for real; quote the real output |
 
@@ -155,6 +159,7 @@ The `asset-builder` skill has the step-by-step for the Dagster rows.
 | `test_starter.py` | Definitions load; jobs run end to end; partitions; the write guard |
 | `test_conventions.py` | Every asset is in `landing`, `clean` or `serving`; has a description; clean tables have a key check; `io_manager` is the Parquet one |
 | `test_handoff.py` | The sensor: what is handed off, skipped, or retried |
+| `test_published.py` | A day is published only after its check passed in the same run; `read_published` refuses a missing record or a changed file |
 | `test_prefect_briefing.py` | The flow. Skipped when Prefect is not installed |
 | `test_deploy_check.py`, `test_deploy_check_prefect.py` | The health checks' logic, with canned answers |
 | `test_practice_lab.py` | Every lab scenario's edit still applies to the current tree |
@@ -231,7 +236,9 @@ Dagster and Prefect accept most of these silently. Know them before you debug.
 | A blocking check failed but the table changed | The check stops what is downstream; the checked table is already written |
 | A schedule or sensor never fires | It ships STOPPED, or (deployed) the daemon is down. A failed tick launches no run, so look at ticks, not runs |
 | A stopped daemon looks healthy | Dagster reports a daemon healthy for 30 minutes after its last heartbeat. `deploy/check.py` looks at heartbeat age |
-| Days built earlier are not handed to Prefect | The handoff starts from when the sensor is switched on. It does not replay history. A re-run of a day is handed off again |
+| Days built earlier are not handed to Prefect | The handoff starts from when the sensor is switched on. It does not replay history. A day published again is handed off again |
+| The handoff sensor's ticks all read "Skipped" | Normal: it starts no Dagster run. The skip message lists the days handed off |
+| The flow fails with `NotPublished` | No record for that day (not built, or its check failed), or "changed after it was published": a later run rewrote the file and its check failed. Look at the latest Dagster run for the day |
 | The Prefect dashboard is empty | Nothing is serving the flow, or no run has started. The server alone registers nothing |
 | A Prefect run sits Late | No process is serving the deployment, or the worker is on another pool |
 | A run seems to hang | It is Paused, waiting for approval. Most seed days flag a frost reading |
@@ -249,7 +256,8 @@ Say so plainly when you rely on the second group.
 
 - **Run for real:** the local pipeline; the container stack on rootless
   podman with podman-compose; the handoff by the serve path, the work-pool
-  path and the combined stack; all 20 lab scenarios.
+  path and the combined stack (the stack before the publish step was
+  added); all 21 lab scenarios (13, 18 and 21 again after it).
 - **Validated, not installed:** the systemd units (`systemd-analyze verify`,
   and their commands started by hand).
 - **Schema-checked only:** the Helm values. They were never rendered with

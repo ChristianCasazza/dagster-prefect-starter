@@ -97,6 +97,10 @@ By day (the temperatures example):
   from the UI. `dg launch --partition-range` needs
   `BackfillPolicy.single_run()` on every selected asset; do not add that
   without making the asset, IO manager and guard handle several days.
+- Read outside Dagster (a Prefect flow, a script)? Publish the day after its
+  check, in the same job, as `defs/serving/temperatures_published.py` does,
+  and have the consumer read only through `starter.shared.read_published`.
+  A blocking check does not protect the checked file itself.
 
 ## 5. Resources
 
