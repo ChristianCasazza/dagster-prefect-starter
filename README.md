@@ -36,13 +36,18 @@ Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.13 if missing)
 and `make`. No credentials, no network beyond installing packages.
 
 ```bash
-make install        # uv sync, a local Dagster instance under data/, .env from the example
-make check-defs     # load the definitions: "All definitions loaded successfully."
-make data           # build every table, then print what each run wrote
-make runs           # the most recent runs and their status
-make query          # SELECT * FROM the capital_cities output, with DuckDB
+make install        # set up: packages, a local Dagster instance under data/, .env
+make data           # build every table, and print what each run wrote
 make dev            # the Dagster UI on http://localhost:3000 (Ctrl-C to stop)
-make test           # pytest
+```
+
+That is all you need. When you want them:
+
+```bash
+make query          # print a table's rows (capital_cities by default), with DuckDB
+make runs           # the most recent runs and their status
+make test           # the automated tests, after you change code
+make check-defs     # load the definitions without running anything
 ```
 
 `make data` takes a little over two minutes (139 s when measured): it
