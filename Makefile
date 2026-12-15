@@ -62,7 +62,7 @@ help:
 	@echo "make lab          the break-it lab (practice/README.md): make lab ARGS=\"start 1\""
 	@echo ""
 	@echo "Prefect downstream of Dagster (optional; the targets install the prefect group):"
-	@echo "make prefect-server  Prefect server + UI on http://127.0.0.1:$(LOCAL_PREFECT_PORT) (state in $(PREFECT_HOME))"
+	@echo "make prefect-server  Prefect server + UI on http://localhost:$(LOCAL_PREFECT_PORT) (state in $(PREFECT_HOME))"
 	@echo "make prefect-serve   serve the briefing flow with its event trigger (one process)"
 	@echo "make prefect-deploy / prefect-worker   or: the work-pool way (prefect.yaml)"
 	@echo "make dev-handoff     make dev with PREFECT_API_URL set, then: make handoff-on"
@@ -220,8 +220,14 @@ LOCAL_PROFILE_FILE = printf 'active = "local"\n\n[profiles.local]\nPREFECT_API_U
 PREFECT = mkdir -p $(PREFECT_HOME) && $(LOCAL_PROFILE_FILE) > $(PREFECT_HOME)/profiles.toml \
 	&& PREFECT_API_URL=$(LOCAL_PREFECT_API) uv run --group prefect
 
+# The server listens where make dev does (every interface under WSL, so a
+# Windows browser can open the dashboard). The dashboard is told to call the
+# API on localhost, the name that browser can reach.
+LOCAL_PREFECT_HOST ?= $(DEV_HOST)
 prefect-server:
-	$(PREFECT) prefect server start --host 127.0.0.1 --port $(LOCAL_PREFECT_PORT)
+	@echo "Prefect UI: http://localhost:$(LOCAL_PREFECT_PORT) (listening on $(LOCAL_PREFECT_HOST))"
+	$(PREFECT) env PREFECT_UI_API_URL=http://localhost:$(LOCAL_PREFECT_PORT)/api \
+		prefect server start --host $(LOCAL_PREFECT_HOST) --port $(LOCAL_PREFECT_PORT)
 
 # The simple way: one process registers the deployment (with its event
 # trigger) and runs every flow run as a subprocess of itself.

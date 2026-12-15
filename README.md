@@ -304,7 +304,7 @@ Prefect only reads Dagster's Parquet files and writes to its own folder
 
 | Target | What it does |
 |---|---|
-| `make prefect-server` | Prefect API and UI on `http://127.0.0.1:47231`; its database and home in `data/prefect_home` |
+| `make prefect-server` | Prefect API and UI on `http://localhost:47231` (listens where `make dev` does); its database and home in `data/prefect_home` |
 | `make prefect-serve` | the simple way: one process registers the deployment with its trigger and runs the flow |
 | `make prefect-deploy` / `make prefect-worker` | the second way: process work pool `briefings`, `prefect.yaml`, a worker |
 | `make dev-handoff`, then `make handoff-on` | `make dev` with the sensor pointed at Prefect, then switch the sensor on |
