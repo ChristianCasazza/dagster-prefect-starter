@@ -89,7 +89,7 @@ make handoff-demo         # switch the sensor on, build one day, wait for its br
 | `make handoff-demo` | the automatic handoff in one command: `make handoff-on`, `make backfill DAYS=$(DAY)`, then wait for the briefing run |
 | `make handoff-on` / `make handoff-off` | `make dev` points the sensor at Prefect; then switch the sensor on |
 | `make prefect-run DAY=...` / `prefect-runs` / `prefect-approve RUN=<id>` | a run by hand (still only for a published day), recent runs, answer a paused run |
-| `make prefect-check` | the Prefect side of the handoff (`scripts/check_prefect.py`) |
+| `make prefect-check` | the Prefect side of the handoff (`scripts/check_prefect.py`). It reports UNHEALTHY while any flow run in its window (`CHECK_HOURS`, default 24) is Failed, including one you failed on purpose; a Paused run is only a WARNING |
 | `make prefect-forget DEPLOYMENT=served` | delete a deployment and its trigger (deleting only the deployment leaves the trigger) |
 
 Every Prefect target sets `PREFECT_API_URL` explicitly: without it a Prefect

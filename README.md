@@ -45,7 +45,7 @@ That is all you need. When you want them:
 
 ```bash
 make query          # print a table's rows (capital_cities by default), with DuckDB
-make runs           # the most recent runs and their status
+make runs           # the 20 most recent runs and their status (RUNS=50 for more)
 make test           # the automated tests, after you change code
 make check-defs     # load the definitions without running anything
 ```

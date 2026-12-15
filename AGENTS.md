@@ -112,7 +112,7 @@ make install      # deps, a local Dagster instance, .env with an absolute DAGSTE
 make check-defs   # "All definitions loaded successfully."
 make test         # 106 passed with the prefect group; without it the Prefect tests skip
 make data         # build every table (14 runs, about 2 minutes); a summary per run
-make runs         # recent runs and their status
+make runs         # the 20 most recent runs (RUNS=50 for more)
 ```
 
 If those pass, the repository is healthy. Then read `src/starter/` in the
@@ -249,6 +249,9 @@ Dagster and Prefect accept most of these silently. Know them before you debug.
 | The Prefect dashboard is empty | Nothing is serving the flow, or no run has started. The server alone registers nothing |
 | A Prefect run sits Late | No process is serving the deployment, or the worker is on another pool |
 | A run seems to hang | It is Paused, waiting for approval. Most seed days flag a frost reading |
+| `make prefect-check` says UNHEALTHY after a test | A Failed flow run keeps it UNHEALTHY for the whole window (`CHECK_HOURS`, default 24), including a run failed on purpose, such as an unpublished day. A health check reports what happened; narrow the window with `CHECK_HOURS=1` or read which run it names |
+| `make prefect-serve` will not stop | Seen once while it held a run paused for approval and the Prefect server had already been stopped: it ignored Ctrl-C until its flow-run child process was stopped too. Stop `prefect-serve` before `prefect-server`, and answer or cancel paused runs first |
+| `make prefect-runs` shows "CO..." | Prefect shortens its table when the output is not a terminal. The target widens it; calling `prefect flow-run ls` yourself, set `COLUMNS=200` |
 | A paused deployment still runs | Pausing stops schedules only; the event trigger still fires |
 | The flow ran but the dashboard shows nothing | `PREFECT_API_URL` was unset, so the run went to a temporary server |
 | `prefect server start` asks a question | The active profile names no server. The Makefile writes `data/prefect_home/profiles.toml` to prevent it |

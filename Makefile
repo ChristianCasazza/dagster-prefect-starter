@@ -93,7 +93,7 @@ check-defs: home
 	uv run dg check defs
 
 # The most recent runs, one line each (RUNS=20 for more).
-RUNS ?= 10
+RUNS ?= 20
 runs: home
 	@$(SUMMARY) --list $(RUNS)
 
@@ -222,8 +222,12 @@ prefect-forget:
 		c.delete_resource_owned_automations(f'prefect.deployment.{d.id}'); c.delete_deployment(d.id); \
 		print('deleted', sys.argv[1], 'and its triggers')" daily-temperature-briefing/$(DEPLOYMENT)
 
+# Prefect fits its table to the terminal. When the output is not a terminal
+# (a pipe, a log file) it assumes 80 columns and shortens states to "CO...",
+# so give it 200 columns there.
 prefect-runs:
-	$(PREFECT) prefect flow-run ls --limit 10
+	@if [ -t 1 ]; then $(PREFECT) prefect flow-run ls --limit 10; \
+	else export COLUMNS=200; $(PREFECT) prefect flow-run ls --limit 10; fi
 
 prefect-check:
 	uv run python scripts/check_prefect.py --url $(LOCAL_PREFECT_API) \
