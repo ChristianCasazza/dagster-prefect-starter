@@ -104,17 +104,21 @@ the same run; this holds however the flow is started. See
 
 A starter for using Dagster and Prefect together.
 
-Dagster builds the data: it turns the seed files into tables, checks them,
-and records which days are safe to use. Prefect acts on that data: it takes
-a finished day, asks a person to approve anything unusual, and delivers a
-short briefing. The two meet at one point, a day Dagster has published.
+**Dagster owns the data.** It loads the seed files, builds typed tables
+from them, and runs a check on each one. A day of temperatures is published
+only after its check has passed.
+
+**Prefect owns what happens next.** When a day is published, a flow reads
+it, flags any unusual readings, waits for a person to approve them, and
+delivers a short briefing.
+
+**The handoff is the only link between them.** Dagster announces each
+published day, and Prefect refuses any day that has not been published. So
+nothing downstream ever acts on data that failed a check.
 
 Use it to learn how the two tools fit together, or fork it and replace the
 seed files and assets with your own. The practice folder is for learning to
 diagnose problems in both.
-
-It was built with an AI coding assistant and checked by running it; the
-section above says what was and was not run.
 
 ## Licence
 
